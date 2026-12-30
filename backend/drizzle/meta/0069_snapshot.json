@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "37057c28-2ef8-441b-a4f4-e4488e1a140a",
+  "id": "b480353a-f842-4fea-893d-b095db2624a8",
   "prevId": "ef5e4389-2e03-4172-b1cd-5c7487ce3f9c",
   "tables": {
     "account_events": {
@@ -2162,14 +2162,6 @@
           "columns": [
             "policy_id",
             "end_date"
-          ],
-          "isUnique": false
-        },
-        "it_policy_end_day_idx": {
-          "name": "it_policy_end_day_idx",
-          "columns": [
-            "policy_id",
-            "end_day"
           ],
           "isUnique": false
         }

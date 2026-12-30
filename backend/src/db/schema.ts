@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { ACTIVE_DIALECT } from './dialect/active';
 import * as pg from './pg/schema';
 import * as sqlite from './sqlite/schema';
+import { keepUnreleasedColumnsOutOfInserts } from './unreleased-columns';
 
 const onPostgres = ACTIVE_DIALECT === 'pg';
 
@@ -127,22 +128,17 @@ export const serverInvites = active(sqlite.serverInvites, pg.serverInvites);
 export const insuranceTermVehicleSelectionOrder = insuranceTermVehicles.position;
 export const nextInsuranceTermVehiclePosition = sql<number>`(SELECT COALESCE(MAX(${insuranceTermVehicles.position}), 0) + 1 FROM ${insuranceTermVehicles})`;
 
-export const UNRELEASED_COLUMNS = {
-  insurance_terms: ['startDay', 'endDay', 'cancelledDay', 'firstDueDay'],
-  insurance_term_vehicles: ['addedDay', 'removedDay'],
-} as const satisfies {
-  insurance_terms: readonly (keyof sqlite.InsuranceTerm)[];
-  insurance_term_vehicles: readonly (keyof sqlite.InsuranceTermVehicle)[];
-};
+export {
+  releasedColumns,
+  UNRELEASED_COLUMNS,
+  withoutUnreleasedColumns,
+} from './unreleased-columns';
 
-type UnreleasedColumns = typeof UNRELEASED_COLUMNS;
-
-export function withoutUnreleasedColumns<K extends keyof UnreleasedColumns, T extends object>(
-  table: K,
-  row: T
-): Omit<T, UnreleasedColumns[K][number]> {
-  const unreleased: readonly string[] = UNRELEASED_COLUMNS[table];
-  return Object.fromEntries(
-    Object.entries(row).filter(([key]) => !unreleased.includes(key))
-  ) as Omit<T, UnreleasedColumns[K][number]>;
+for (const table of [
+  sqlite.insuranceTerms,
+  sqlite.insuranceTermVehicles,
+  pg.insuranceTerms,
+  pg.insuranceTermVehicles,
+]) {
+  keepUnreleasedColumnsOutOfInserts(table);
 }

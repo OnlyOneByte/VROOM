@@ -1,5 +1,5 @@
 {
-  "id": "4227b9b7-ced8-45ce-9e51-585ddc1f875f",
+  "id": "990a69a5-2758-49a2-a563-713d318a96a7",
   "prevId": "eeba5e87-ce7c-4c25-ac08-5110285c59ac",
   "version": "7",
   "dialect": "postgresql",
@@ -2422,27 +2422,6 @@
             },
             {
               "expression": "end_date",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "it_policy_end_day_idx": {
-          "name": "it_policy_end_day_idx",
-          "columns": [
-            {
-              "expression": "policy_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "end_day",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

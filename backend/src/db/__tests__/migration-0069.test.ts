@@ -35,7 +35,7 @@ const SEEDED_TABLES = [
 const ORDER_BY: Record<string, string> = { insurance_term_vehicles: 'term_id, vehicle_id' };
 const TERM_DAYS = ['start_day', 'end_day', 'cancelled_day', 'first_due_day'];
 const TERM_VEHICLE_DAYS = ['added_day', 'removed_day'];
-const NEW_INDEX = 'it_policy_end_day_idx';
+const DAY_TABLES = ['insurance_terms', 'insurance_term_vehicles'];
 
 type Row = Record<string, unknown>;
 
@@ -56,6 +56,8 @@ const newColumnsOf = (table: string) =>
 describe('Migration 0069: insurance plain-day columns', () => {
   let db: Database;
   let before: Record<string, Row[]>;
+  let indexesBefore: string[][];
+  const indexesOf = () => DAY_TABLES.map((table) => getIndexNames(db, table).sort());
   const migrations = loadMigrations();
   const position = migrations.findIndex((migration) => migration.idx === 69);
   const rowsOf = (table: string) => db.query(selectAll(table)).all() as Row[];
@@ -67,6 +69,7 @@ describe('Migration 0069: insurance plain-day columns', () => {
     applyMigrationsUpTo(db, migrations, position - 1);
     for (const statement of SEED) db.run(statement);
     before = Object.fromEntries(SEEDED_TABLES.map((table) => [table, rowsOf(table)]));
+    indexesBefore = indexesOf();
     applyMigration(db, migrations[position]);
   });
 
@@ -74,12 +77,12 @@ describe('Migration 0069: insurance plain-day columns', () => {
     db.close();
   });
 
-  test('adds the nullable day columns and the end-day index', () => {
+  test('adds the nullable day columns and no index', () => {
     expect(getColumnNames(db, 'insurance_terms')).toEqual(expect.arrayContaining(TERM_DAYS));
     expect(getColumnNames(db, 'insurance_term_vehicles')).toEqual(
       expect.arrayContaining(TERM_VEHICLE_DAYS)
     );
-    for (const table of ['insurance_terms', 'insurance_term_vehicles']) {
+    for (const table of DAY_TABLES) {
       const info = db.query(`PRAGMA table_info('${table}')`).all() as {
         name: string;
         type: string;
@@ -90,9 +93,8 @@ describe('Migration 0069: insurance plain-day columns', () => {
         expect(column.notnull, column.name).toBe(0);
       }
     }
-    expect(getIndexNames(db, 'insurance_terms')).toContain(NEW_INDEX);
-    const indexed = db.query(`PRAGMA index_info('${NEW_INDEX}')`).all() as { name: string }[];
-    expect(indexed.map((column) => column.name)).toEqual(['policy_id', 'end_day']);
+    expect(indexesBefore[0]).toContain('it_policy_end_date_idx');
+    expect(indexesOf()).toEqual(indexesBefore);
   });
 
   test('keeps every legacy value and leaves the new columns empty', () => {
@@ -121,7 +123,14 @@ describe('Postgres migration 0041: insurance plain-day columns', () => {
   const pglites = pgliteScope();
   let db: PGlite;
   let before: Record<string, Row[]>;
+  let indexesBefore: string[];
   const rowsOf = async (table: string) => (await db.query<Row>(selectAll(table))).rows;
+  const indexesOf = async () =>
+    (
+      await db.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE tablename IN (${DAY_TABLES.map((t) => `'${t}'`).join(', ')}) ORDER BY indexname`
+      )
+    ).rows.map((row) => row.indexdef);
 
   beforeEach(async () => {
     db = await pglites.fresh();
@@ -135,12 +144,13 @@ describe('Postgres migration 0041: insurance plain-day columns', () => {
     for (const statement of SEED) await db.exec(statement);
     before = {};
     for (const table of SEEDED_TABLES) before[table] = await rowsOf(table);
+    indexesBefore = await indexesOf();
     for (const statement of pgStatements(PG_TAG)) await db.exec(statement);
   });
 
   afterEach(() => pglites.closeAll());
 
-  test('adds the nullable text day columns and the end-day index', async () => {
+  test('adds the nullable text day columns and no index', async () => {
     const { rows } = await db.query<{
       table_name: string;
       column_name: string;
@@ -159,10 +169,8 @@ describe('Postgres migration 0041: insurance plain-day columns', () => {
       expect(row.data_type).toBe('text');
       expect(row.is_nullable).toBe('YES');
     }
-    const index = await db.query<{ indexdef: string }>(
-      `SELECT indexdef FROM pg_indexes WHERE tablename = 'insurance_terms' AND indexname = '${NEW_INDEX}'`
-    );
-    expect(index.rows[0]?.indexdef).toContain('USING btree (policy_id, end_day)');
+    expect(indexesBefore.join('\n')).toContain('it_policy_end_date_idx');
+    expect(await indexesOf()).toEqual(indexesBefore);
   });
 
   test('keeps every legacy value and leaves the new columns empty', async () => {

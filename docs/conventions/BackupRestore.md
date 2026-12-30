@@ -247,7 +247,7 @@ deliberately bare `createInsertSchema(table)`, so both restore paths share one c
    (`restore-handed-over.ts`).
 
 A column the format does not carry yet is listed in `COLUMNS_OUTSIDE_THE_FORMAT` in
-`backup-format.ts`, which takes `UNRELEASED_COLUMNS` from `src/db/schema.ts` (today the
+`backup-format.ts`, which takes `UNRELEASED_COLUMNS` from `src/db/unreleased-columns.ts` (today the
 insurance plain-day columns, which the API leaves out too through `withoutUnreleasedColumns`): `backupColumns` leaves it out of the CSV header and the Sheets header guard,
 and `coerceRow` drops it from restored rows, so a backup neither writes nor restores it. Taking it
 off that list is a format change (see Changing the format).
