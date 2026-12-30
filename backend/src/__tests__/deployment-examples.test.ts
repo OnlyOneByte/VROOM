@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
@@ -617,6 +617,432 @@ describe('published ports in the example stacks', () => {
     for (const line of published) expect(line).toMatch(/^ {6}- "127\.0\.0\.1:/);
     expect(repoFile(PORTAINER)).toContain('/var/run/docker.sock');
   });
+});
+
+type ComposeVolume = string | { type?: string; source?: string; target?: string };
+type ComposeNetworkDefinition = { name?: string; internal?: boolean } | null;
+type ComposeService = {
+  image?: string;
+  container_name?: string;
+  volumes?: ComposeVolume[];
+  volumes_from?: string[];
+  networks?: string[] | Record<string, unknown>;
+  network_mode?: string;
+};
+type ComposeStack = {
+  services?: Record<string, ComposeService>;
+  networks?: Record<string, ComposeNetworkDefinition>;
+  volumes?: Record<string, unknown>;
+};
+type Deployment = Required<ComposeStack>;
+
+const SOCKET_FILE = /(^|\/)docker\.sock$/;
+const SOCKET_ANCESTORS = ['/', '/var', '/var/run', '/run'];
+const NAMED_VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const RELATIVE_PATH = /^(\.|~)(\/|$)/;
+const NAMESPACE_REFERENCE = /^(service|container):(.+)$/;
+const NON_BIND_MOUNT_TYPES = ['volume', 'tmpfs'];
+const APP_SERVICE_NAMES = ['backend', 'frontend', 'cloudflared'];
+const APP_IMAGE = /^(ghcr\.io\/onlyonebyte\/vroom\/|cloudflare\/cloudflared)/;
+const EXAMPLES_DIR = 'docs/examples';
+const DEPLOYMENTS = [
+  [PORTAINER],
+  [COMPOSE],
+  [COMPOSE, POSTGRES_EXAMPLE],
+  [COMPOSE, 'docs/examples/docker-compose.litestream.yml'],
+];
+
+function networkKeys(networks: ComposeService['networks']): string[] {
+  if (!networks) return [];
+  return Array.isArray(networks) ? networks : Object.keys(networks);
+}
+
+function mergeService(prior: ComposeService, next: ComposeService): ComposeService {
+  return {
+    ...prior,
+    ...next,
+    volumes: [...(prior.volumes ?? []), ...(next.volumes ?? [])],
+    volumes_from: [...(prior.volumes_from ?? []), ...(next.volumes_from ?? [])],
+    networks: [...networkKeys(prior.networks), ...networkKeys(next.networks)],
+  };
+}
+
+function mergeStacks(stacks: ComposeStack[]): Deployment {
+  const merged: Deployment = { services: {}, networks: {}, volumes: {} };
+  for (const stack of stacks) {
+    for (const [name, service] of Object.entries(stack.services ?? {})) {
+      merged.services[name] = mergeService(merged.services[name] ?? {}, service);
+    }
+    Object.assign(merged.networks, stack.networks);
+    Object.assign(merged.volumes, stack.volumes);
+  }
+  return merged;
+}
+
+function loadDeployment(files: string[]): Deployment {
+  return mergeStacks(files.map((file) => Bun.YAML.parse(repoFile(file)) as ComposeStack));
+}
+
+function fixture(yaml: string): Deployment {
+  return mergeStacks([Bun.YAML.parse(yaml) as ComposeStack]);
+}
+
+function unclassifiable(service: string, what: string, value: unknown): Error {
+  return new Error(`${service}: cannot classify ${what} ${JSON.stringify(value)}`);
+}
+
+function normalizedPath(source: string): string {
+  const path = posix.normalize(source);
+  return path.length > 1 ? path.replace(/\/+$/, '') : path;
+}
+
+function exposesSocket(hostPath: string): boolean {
+  const path = normalizedPath(hostPath);
+  return SOCKET_FILE.test(path) || SOCKET_ANCESTORS.includes(path);
+}
+
+function bindSourceExposesSocket(service: string, source: string): boolean {
+  if (source.includes('$')) throw unclassifiable(service, 'bind source', source);
+  if (source.startsWith('/')) return exposesSocket(source);
+  if (RELATIVE_PATH.test(source) && !source.split('/').includes('..')) {
+    return SOCKET_FILE.test(normalizedPath(source));
+  }
+  throw unclassifiable(service, 'bind source', source);
+}
+
+function shortVolumeExposesSocket(service: string, volume: string): boolean {
+  if (volume.includes('$')) throw unclassifiable(service, 'volume', volume);
+  const [source, ...rest] = volume.split(':');
+  if (rest.length === 0 || NAMED_VOLUME.test(source)) return false;
+  return bindSourceExposesSocket(service, source);
+}
+
+function volumeExposesSocket(service: string, volume: ComposeVolume): boolean {
+  if (typeof volume === 'string') return shortVolumeExposesSocket(service, volume);
+  if (NON_BIND_MOUNT_TYPES.includes(volume.type ?? '')) return false;
+  if (volume.type === 'bind' && typeof volume.source === 'string') {
+    return bindSourceExposesSocket(service, volume.source);
+  }
+  throw unclassifiable(service, 'mount', volume);
+}
+
+function serviceByReference(deployment: Deployment, reference: string): string | undefined {
+  const [kind, target] = reference.includes(':') ? reference.split(':') : ['service', reference];
+  return Object.keys(deployment.services).find((name) =>
+    kind === 'container' ? deployment.services[name].container_name === target : name === target
+  );
+}
+
+function controlsHost(deployment: Deployment, name: string, seen: string[] = []): boolean {
+  const service = deployment.services[name];
+  const mounts = (service.volumes ?? []).map((volume) => volumeExposesSocket(name, volume));
+  if (mounts.includes(true)) return true;
+  return (service.volumes_from ?? []).some((entry) => {
+    const reference = entry.replace(/:(ro|rw)$/, '');
+    const source = serviceByReference(deployment, reference);
+    if (!source) return true;
+    return !seen.includes(source) && controlsHost(deployment, source, [...seen, name]);
+  });
+}
+
+function networkIdentity(deployment: Deployment, service: string, key: string): string {
+  const name = deployment.networks[key]?.name ?? key;
+  if (name.includes('$')) throw unclassifiable(service, 'network name', name);
+  return name;
+}
+
+function namespaceOwner(deployment: Deployment, name: string, seen: string[]): string {
+  const mode = deployment.services[name].network_mode ?? '';
+  const reference = NAMESPACE_REFERENCE.exec(mode);
+  const owner = reference ? serviceByReference(deployment, mode) : undefined;
+  if (!owner || owner === name || seen.includes(owner)) {
+    throw new Error(`${name}: cannot resolve network_mode ${JSON.stringify(mode)}`);
+  }
+  return owner;
+}
+
+function attachments(deployment: Deployment, name: string, seen: string[] = []): string[] {
+  const service = deployment.services[name];
+  if (service.network_mode !== undefined) {
+    const owner = namespaceOwner(deployment, name, seen);
+    return attachments(deployment, owner, [...seen, name]);
+  }
+  const keys = networkKeys(service.networks);
+  return (keys.length > 0 ? keys : ['default']).map((key) =>
+    networkIdentity(deployment, name, key)
+  );
+}
+
+function isAppService(deployment: Deployment, name: string): boolean {
+  return APP_SERVICE_NAMES.includes(name) || APP_IMAGE.test(deployment.services[name].image ?? '');
+}
+
+function hostControlServices(deployment: Deployment): string[] {
+  return Object.keys(deployment.services).filter((name) => controlsHost(deployment, name));
+}
+
+function hostControlOverlaps(deployment: Deployment): string[] {
+  const networksOf = new Map(
+    Object.keys(deployment.services).map((name) => [name, attachments(deployment, name)])
+  );
+  const appNetworks = new Set(
+    Object.keys(deployment.services)
+      .filter((name) => isAppService(deployment, name))
+      .flatMap((name) => networksOf.get(name) ?? [])
+  );
+  return hostControlServices(deployment).flatMap((name) =>
+    (networksOf.get(name) ?? [])
+      .filter((network) => appNetworks.has(network))
+      .map((network) => `${name} on ${network}`)
+  );
+}
+
+function withoutOutbound(deployment: Deployment): string[] {
+  const internalNetworks = new Set(
+    Object.keys(deployment.networks)
+      .filter((key) => deployment.networks[key]?.internal === true)
+      .map((key) => deployment.networks[key]?.name ?? key)
+  );
+  return hostControlServices(deployment).filter((name) =>
+    attachments(deployment, name).every((network) => internalNetworks.has(network))
+  );
+}
+
+function isComposeStack(parsed: unknown): boolean {
+  const services = (parsed as ComposeStack | null)?.services;
+  return typeof services === 'object' && services !== null && !Array.isArray(services);
+}
+
+function composeFilesUnder(root: string): string[] {
+  return readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.ya?ml$/.test(file))
+    .filter((file) => isComposeStack(Bun.YAML.parse(readFileSync(join(root, file), 'utf8'))))
+    .map((file) => file.split(sep).join('/'))
+    .sort();
+}
+
+function exampleStackFiles(): string[] {
+  return composeFilesUnder(join(REPO_ROOT, EXAMPLES_DIR)).map((file) => `${EXAMPLES_DIR}/${file}`);
+}
+
+describe('privileged service isolation in the example stacks', () => {
+  test('every example stack file is covered by a deployment case', () => {
+    const discovered = exampleStackFiles();
+    const covered = new Set(DEPLOYMENTS.flat());
+    expect(discovered).toContain(PORTAINER);
+    expect(discovered).toContain(COMPOSE);
+    expect(discovered.filter((file) => !covered.has(file))).toEqual([]);
+  });
+
+  test('stack discovery reaches compose files in nested folders', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vroom-stacks-'));
+    try {
+      mkdirSync(join(root, 'nested', 'deeper'), { recursive: true });
+      writeFileSync(join(root, 'nested', 'deeper', 'compose.yaml'), 'services:\n  app: {}\n');
+      writeFileSync(join(root, 'nested', 'settings.yml'), 'dbs:\n  - path: /data\n');
+      expect(composeFilesUnder(root)).toEqual(['nested/deeper/compose.yaml']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('the guard finds the privileged service in the Portainer stack', () => {
+    expect(hostControlServices(loadDeployment([PORTAINER]))).toEqual(['tugtainer']);
+  });
+
+  test.each([
+    ['a literal mount', '    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]'],
+    ['the /run socket', '    volumes: ["/run/docker.sock:/var/run/docker.sock:ro"]'],
+    ['a long-form bind', '    volumes: [{ type: bind, source: /var/run, target: /host-run }]'],
+    ['a parent directory', '    volumes: ["/run/:/host-run:ro"]'],
+    ['a parent directory with a dot segment', '    volumes: ["/var/run/.:/host-run"]'],
+    ['a parent directory with a doubled slash', '    volumes: ["//var/run:/host-run"]'],
+    ['a path climbing back to the socket', '    volumes: ["/var/../run/./docker.sock:/sock"]'],
+    [
+      'a long-form bind with a dot segment',
+      '    volumes: [{ type: bind, source: /var/run/., target: /host-run }]',
+    ],
+    ['an inherited mount', '    volumes_from: ["holder:ro"]'],
+    ['an unresolved inherited mount', '    volumes_from: ["container:elsewhere"]'],
+  ])('the guard recognises %s', (_label, mount) => {
+    const deployment = fixture(`
+services:
+  holder:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+  helper:
+${mount}
+`);
+    expect(hostControlServices(deployment)).toContain('helper');
+  });
+
+  test.each([
+    ['a named volume', '    volumes: ["app-data:/app/data"]'],
+    ['an anonymous volume', '    volumes: ["/var/run"]'],
+    ['a relative bind', '    volumes: ["./litestream.yml:/etc/litestream.yml:ro"]'],
+    ['a long-form named volume', '    volumes: [{ type: volume, source: app-data, target: /d }]'],
+    ['a tmpfs mount', '    volumes: [{ type: tmpfs, target: /var/run }]'],
+  ])('the guard does not count %s as host control', (_label, mount) => {
+    const deployment = fixture(`
+services:
+  helper:
+${mount}
+`);
+    expect(hostControlServices(deployment)).toEqual([]);
+  });
+
+  test.each([
+    ['an interpolated short mount', `    volumes: ["\${SOCK:-/var/run/docker.sock}:/sock"]`],
+    [
+      'an interpolated long-form bind',
+      `    volumes: [{ type: bind, source: "\${HOST_RUN_DIR}", target: /host-run }]`,
+    ],
+    ['a long-form mount without a type', '    volumes: [{ source: /var/run, target: /host-run }]'],
+    ['an unknown mount type', '    volumes: [{ type: npipe, source: x, target: /x }]'],
+    ['a bind source climbing out of the stack folder', '    volumes: ["../run:/host-run"]'],
+    [
+      'an interpolated mount after a recognised socket mount',
+      `    volumes: ["/var/run/docker.sock:/var/run/docker.sock", "\${CONFIG_DIR}:/config"]`,
+    ],
+    [
+      'an interpolated long-form bind after a recognised socket mount',
+      `    volumes: ["/var/run/docker.sock:/sock", { type: bind, source: "\${CONFIG_DIR}", target: /config }]`,
+    ],
+  ])('the guard fails closed on %s', (_label, mount) => {
+    const deployment = fixture(`
+services:
+  helper:
+${mount}
+`);
+    expect(() => hostControlServices(deployment)).toThrow(/^helper: cannot classify/);
+  });
+
+  test.each([
+    ['the same network key', '    networks: [app-net]', ['helper on app-net']],
+    [
+      'the backend container namespace',
+      '    network_mode: container:example-backend',
+      ['helper on app-net'],
+    ],
+    ['the backend service namespace', '    network_mode: service:backend', ['helper on app-net']],
+    ['another key naming the same network', '    networks: [alias-net]', ['helper on app-net']],
+  ])('a privileged service sharing %s is caught', (_label, attachment, expected) => {
+    const deployment = fixture(`
+networks:
+  app-net: {}
+  alias-net: { name: app-net, external: true }
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+    container_name: example-backend
+    networks: [app-net]
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+${attachment}
+`);
+    expect(hostControlOverlaps(deployment)).toEqual(expected);
+  });
+
+  test('a network key whose name points elsewhere is not the same network', () => {
+    const deployment = fixture(`
+networks:
+  app-net: { name: vroom-app }
+  own-net: { name: app-net }
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+    networks: [app-net]
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+`);
+    expect(hostControlOverlaps(deployment)).toEqual([]);
+  });
+
+  test.each([
+    ['the host namespace', 'host'],
+    ['no network', 'none'],
+    ['the default bridge', 'bridge'],
+    ['an interpolated service reference', `service:\${APP_SERVICE:-backend}`],
+    ['a container outside the file', 'container:elsewhere'],
+    ['a service outside the file', 'service:elsewhere'],
+    ['its own namespace', 'service:helper'],
+  ])('the guard fails closed on a privileged service using %s', (_label, mode) => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    network_mode: ${JSON.stringify(mode)}
+`);
+    expect(() => hostControlOverlaps(deployment)).toThrow(/^helper: cannot resolve network_mode/);
+  });
+
+  test.each([
+    ['no network', 'none'],
+    ['the host namespace', 'host'],
+    ['a container outside the file', 'container:elsewhere'],
+  ])('the guard fails closed on an ordinary service using %s', (_label, mode) => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+  sidecar:
+    image: busybox:1.36
+    network_mode: ${JSON.stringify(mode)}
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+`);
+    expect(() => hostControlOverlaps(deployment)).toThrow(/^sidecar: cannot resolve network_mode/);
+  });
+
+  test('the guard fails closed on an app service in an unresolved namespace', () => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+    network_mode: host
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+`);
+    expect(() => hostControlOverlaps(deployment)).toThrow(/^backend: cannot resolve network_mode/);
+  });
+
+  test('a privileged service left on the default network beside the backend is caught', () => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+`);
+    expect(hostControlOverlaps(deployment)).toEqual(['helper on default']);
+  });
+
+  test('a privileged service on only an internal network is reported as cut off', () => {
+    const deployment = fixture(`
+services:
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [own-net]
+networks:
+  own-net: { internal: true }
+`);
+    expect(withoutOutbound(deployment)).toEqual(['helper']);
+  });
+
+  test.each(DEPLOYMENTS.map((files) => [files.join(' + '), files]))(
+    '%s keeps privileged services apart from the app and able to reach out',
+    (_label, files) => {
+      const deployment = loadDeployment(files as string[]);
+      expect(deployment.services.backend).toBeDefined();
+      expect(hostControlOverlaps(deployment)).toEqual([]);
+      expect(withoutOutbound(deployment)).toEqual([]);
+    }
+  );
 });
 
 const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
