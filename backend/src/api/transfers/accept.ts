@@ -26,6 +26,7 @@ import {
 } from '../../db/schema';
 import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import { shareRoleId } from '../../permissions/grants';
+import { AccountPendingDeletionError, pendingDeletionOf } from '../auth/pending-deletion';
 import { nextUpdatedAt } from '../expenses/updated-at';
 import { MAX_RETRY_COUNT } from '../providers/sync-worker';
 import { DEFAULT_CURRENCY } from '../settings/repository';
@@ -99,6 +100,7 @@ async function loadAcceptance(db: AppHandle, transferId: string, userId: string)
       fromName: fromUser.displayName,
       open: flag(liveTransfer() ?? sql`1 = 0`),
       blocked: flag(blockedAccount(to)),
+      pendingDeletion: flag(pendingDeletionOf(to)),
       currency: currencyOf(to),
       ownerCurrency: currencyOf(from),
       plateTaken: flag(
@@ -124,6 +126,7 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof loadAcceptance>>>;
 function refuseUnlessMovable(row: Loaded | undefined): asserts row is Loaded {
   if (!row || !truthy(row.open) || !row.transfer.fromUserId) throw new NotFoundError('Transfer');
   if (truthy(row.blocked)) throw new ValidationError("You can't take over a car right now");
+  if (truthy(row.pendingDeletion)) throw new AccountPendingDeletionError();
   if (row.currency !== row.ownerCurrency) {
     throw new ValidationError(
       `You use ${row.currency} and ${row.fromName ?? 'the owner'} uses ${row.ownerCurrency}. One of you needs to change currency first.`
@@ -306,6 +309,7 @@ function acceptOffer(m: Move): SQL {
   return sql`update vehicle_transfers set status = 'accepted', decided_at = ${timestamp(m.now)}
     where id = ${m.transfer.id} and to_user_id = ${m.to} and ${liveTransfer()}
     and not ${blockedAccount(offer('to_user_id'))}
+    and not ${pendingDeletionOf(offer('to_user_id'))}
     and ${ownerCurrency(offer('from_user_id'), DEFAULT_CURRENCY)} = ${ownerCurrency(offer('to_user_id'), DEFAULT_CURRENCY)}
     and exists (select 1 from vehicles av where av.id = ${m.vehicleId} and av.user_id = ${m.from} and av.archived_at is null)${
       m.transfer.copyPhotos
@@ -321,6 +325,14 @@ function moveCar(m: Move, gate: SQL): SQL {
 }
 
 const CHANGED = 'This offer changed in the meantime. Reload and try again.';
+
+async function refusalOfMove(db: AppHandle, to: string): Promise<Error> {
+  const [row] = await rawAll<{ pending: unknown }>(
+    db,
+    sql`select ${flag(pendingDeletionOf(to))} as pending`
+  );
+  return truthy(row?.pending) ? new AccountPendingDeletionError() : new ConflictError(CHANGED);
+}
 
 function rowsReadByMove(
   m: Pick<Move, 'vehicleId' | 'from' | 'to'> & { transfer: Pick<VehicleTransfer, 'id'> }
@@ -346,6 +358,7 @@ function moveLocks(
       sql`select 1 from user_preferences where user_id in (${m.from}, ${m.to})`,
     ]),
     ...lockTargets('no key update', rowsReadByMove(m)),
+    ...lockTargets('share', [sql`select 1 from users where id = ${m.to}`]),
   ];
 }
 
@@ -368,12 +381,12 @@ async function runMove(db: AppHandle, m: Move): Promise<PhotoRef[]> {
       moveLocks(m),
       sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved, ${refs} as refs from moved`
     );
-    if (Number(row?.moved) !== 1) throw new ConflictError(CHANGED);
+    if (Number(row?.moved) !== 1) throw await refusalOfMove(db, m.to);
     return refsOf(row?.refs);
   }
   return db.transaction(async (tx) => {
     const accepted = await rawAll(tx, sql`${acceptOffer(m)} returning id`);
-    if (accepted.length !== 1) throw new ConflictError(CHANGED);
+    if (accepted.length !== 1) throw await refusalOfMove(tx, m.to);
     const moved = await rawAll(tx, sql`${moveCar(m, sql`1 = 1`)} returning id`);
     if (moved.length !== 1) throw new ConflictError(CHANGED);
     const [leaving] = m.doomed

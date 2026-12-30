@@ -214,7 +214,7 @@
     },
     "POST /api/v1/admin/users/:id/sessions/end": {
       "issue": "#3545",
-      "postgres": 9
+      "postgres": 11
     },
     "PUT /api/v1/admin/signup": {
       "issue": "#3545",

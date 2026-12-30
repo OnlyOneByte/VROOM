@@ -161,11 +161,30 @@ function linkedCarOf(tx: AppHandle, userId: string): SQL | undefined {
   return and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer)));
 }
 
+function acceptedSinceGraceStart(tx: AppHandle, userId: string): SQL | undefined {
+  const graceStart = tx
+    .select({ at: users.deletionRequestedAt })
+    .from(users)
+    .where(eq(users.id, userId));
+  const accepted = tx
+    .select({ id: vehicleTransfers.id })
+    .from(vehicleTransfers)
+    .where(
+      and(
+        eq(vehicleTransfers.vehicleId, vehicles.id),
+        eq(vehicleTransfers.toUserId, userId),
+        eq(vehicleTransfers.status, 'accepted'),
+        sql`${vehicleTransfers.decidedAt} >= (${graceStart})`
+      )
+    );
+  return and(eq(vehicles.userId, userId), exists(accepted));
+}
+
 export async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
   const linked = await tx
     .select({ id: vehicles.id })
     .from(vehicles)
-    .where(linkedCarOf(tx, userId))
+    .where(or(linkedCarOf(tx, userId), acceptedSinceGraceStart(tx, userId)))
     .limit(1);
   return linked.length > 0;
 }

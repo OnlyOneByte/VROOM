@@ -59,6 +59,8 @@ src/api/auth/__tests__/account-deletion-photo-copy.test.ts
 src/api/auth/__tests__/account-deletion-purge.test.ts
 src/api/auth/__tests__/account-deletion-sign-in.test.ts
 src/api/auth/__tests__/account-deletion-storage-notice.test.ts
+src/api/auth/__tests__/account-deletion-transfer-accept.test.ts
+src/api/auth/__tests__/account-deletion-transfer-two-connections.test.ts
 src/api/auth/__tests__/account-events.test.ts
 src/api/auth/__tests__/admin-account-deletion-http.test.ts
 src/api/auth/__tests__/auth-get-query-budgets.test.ts

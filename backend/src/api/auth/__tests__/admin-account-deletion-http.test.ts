@@ -423,7 +423,7 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
   });
 
   test.skipIf(!ON_POSTGRES)(
-    'on Postgres it takes the account money lock, then the role-managers lock and settings row, then its cars in id order and account row, and rereads the caller session after them without locking it',
+    'on Postgres it takes the account money lock, then the role-managers lock and settings row, then its cars, then both account rows in id order, then the sessions with the caller session last, and rereads the caller session after them',
     async () => {
       const member = await createInvitee(ctx, 'lock-order');
       await seedCar(ctx, 'lock-order-car', member.id);
@@ -443,12 +443,18 @@ describe('the server refuses an admin deletion and schedules nothing', () => {
           /pg_advisory_xact_lock.*from "user_preferences".* for share\) select /
         );
         expect(managers).not.toMatch(/"sessions"/);
-        expect(cars).not.toMatch(/"sessions"\."id" = /);
         expect(cars).toMatch(
           /^with "locked_0" as \(select 1 from "vehicles" .*order by "vehicles"\."id" for update\)/
         );
+        const [first, second] = [member.id, ctx.user.id].sort();
+        const strengthOf = (id: string | undefined) =>
+          id === member.id ? 'for update' : 'for key share';
+        const accountRow = (strength: string) =>
+          `select 1 from "users" where "users"."id" = \\$\\d+ and \\(select count\\(\\*\\) from "locked_\\d+"\\) >= 0 ${strength}\\)`;
         expect(cars).toMatch(
-          /select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/
+          new RegExp(
+            `for share\\), "locked_\\d+" as \\(${accountRow(strengthOf(first))}, "locked_\\d+" as \\(${accountRow(strengthOf(second))}, "locked_\\d+" as \\(select 1 from "sessions" where "sessions"\\."user_id" = \\$\\d+ and .* for update\\), "locked_\\d+" as \\(select 1 from "sessions" where "sessions"\\."id" = \\$\\d+ and .* for key share\\) select `
+          )
         );
         expect(session).toMatch(
           /from "sessions" where \("sessions"\."id" = \$\d+ and "sessions"\."user_id" = \$\d+\)$/
