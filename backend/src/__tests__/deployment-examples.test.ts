@@ -580,17 +580,29 @@ describe('published ports in the example stacks', () => {
   });
 });
 
-type ComposeVolume = string | { source?: string; target?: string };
-type ComposeNetworks = string[] | Record<string, unknown>;
+type ComposeVolume = string | { type?: string; source?: string; target?: string };
+type ComposeNetworkDefinition = { name?: string; internal?: boolean } | null;
 type ComposeService = {
+  image?: string;
+  container_name?: string;
   volumes?: ComposeVolume[];
-  networks?: ComposeNetworks;
+  volumes_from?: string[];
+  networks?: string[] | Record<string, unknown>;
   network_mode?: string;
 };
-type ComposeStack = { services: Record<string, ComposeService> };
+type ComposeStack = {
+  services?: Record<string, ComposeService>;
+  networks?: Record<string, ComposeNetworkDefinition>;
+  volumes?: Record<string, unknown>;
+};
+type Deployment = Required<ComposeStack>;
 
-const DOCKER_SOCKET = /(^|\/)docker\.sock$/;
-const APP_SERVICES = ['backend', 'frontend', 'cloudflared'];
+const SOCKET_FILE = /(^|\/)docker\.sock\/?$/;
+const SOCKET_ANCESTORS = ['/', '/var', '/var/run', '/run'];
+const COMPOSE_INTERPOLATION = /\$\{[A-Za-z_][A-Za-z0-9_]*(?:(:?[-?+])([^}]*))?\}/g;
+const APP_SERVICE_NAMES = ['backend', 'frontend', 'cloudflared'];
+const APP_IMAGE = /^(ghcr\.io\/onlyonebyte\/vroom\/|cloudflare\/cloudflared)/;
+const HOST_NAMESPACE = 'host';
 const DEPLOYMENTS = [
   [PORTAINER],
   [COMPOSE],
@@ -598,90 +610,247 @@ const DEPLOYMENTS = [
   [COMPOSE, 'docs/examples/docker-compose.litestream.yml'],
 ];
 
-function networkNames(networks: ComposeNetworks | undefined): string[] {
+function interpolate(text: string): string {
+  return text
+    .replace(COMPOSE_INTERPOLATION, (_match, operator?: string, fallback?: string) =>
+      operator?.endsWith('-') ? (fallback ?? '') : ''
+    )
+    .replace(/\$\$/g, '$');
+}
+
+function networkKeys(networks: ComposeService['networks']): string[] {
   if (!networks) return [];
   return Array.isArray(networks) ? networks : Object.keys(networks);
 }
 
-function mergedServices(files: string[]): Record<string, ComposeService> {
-  const merged: Record<string, ComposeService> = {};
-  for (const file of files) {
-    const { services } = Bun.YAML.parse(repoFile(file)) as ComposeStack;
-    for (const [name, service] of Object.entries(services)) {
-      const prior = merged[name] ?? {};
-      merged[name] = {
-        volumes: [...(prior.volumes ?? []), ...(service.volumes ?? [])],
-        networks: [...networkNames(prior.networks), ...networkNames(service.networks)],
-        network_mode: service.network_mode ?? prior.network_mode,
-      };
+function mergeService(prior: ComposeService, next: ComposeService): ComposeService {
+  return {
+    ...prior,
+    ...next,
+    volumes: [...(prior.volumes ?? []), ...(next.volumes ?? [])],
+    volumes_from: [...(prior.volumes_from ?? []), ...(next.volumes_from ?? [])],
+    networks: [...networkKeys(prior.networks), ...networkKeys(next.networks)],
+  };
+}
+
+function mergeStacks(stacks: ComposeStack[]): Deployment {
+  const merged: Deployment = { services: {}, networks: {}, volumes: {} };
+  for (const stack of stacks) {
+    for (const [name, service] of Object.entries(stack.services ?? {})) {
+      merged.services[name] = mergeService(merged.services[name] ?? {}, service);
     }
+    Object.assign(merged.networks, stack.networks);
+    Object.assign(merged.volumes, stack.volumes);
   }
   return merged;
 }
 
-function mountsDockerSocket(service: ComposeService): boolean {
-  return (service.volumes ?? []).some((volume) => {
-    const paths =
-      typeof volume === 'string' ? volume.split(':').slice(0, 2) : [volume.source, volume.target];
-    return paths.some((path) => path !== undefined && DOCKER_SOCKET.test(path));
-  });
+function loadDeployment(files: string[]): Deployment {
+  return mergeStacks(files.map((file) => Bun.YAML.parse(repoFile(file)) as ComposeStack));
 }
 
-function effectiveNetworks(
-  services: Record<string, ComposeService>,
-  name: string,
-  seen: string[] = []
-): string[] {
-  const service = services[name];
-  if (!service) return [];
-  const mode = service.network_mode;
-  if (mode?.startsWith('service:')) {
-    const target = mode.slice('service:'.length);
-    return seen.includes(target) ? [] : effectiveNetworks(services, target, [...seen, name]);
-  }
-  if (mode) return [`network_mode:${mode}`];
-  const names = networkNames(service.networks);
-  return names.length > 0 ? names : ['default'];
+function fixture(yaml: string): Deployment {
+  return mergeStacks([Bun.YAML.parse(yaml) as ComposeStack]);
 }
 
-function socketServicesSharingAppNetworks(services: Record<string, ComposeService>): string[] {
-  const appNetworks = new Set(
-    APP_SERVICES.filter((name) => services[name]).flatMap((name) =>
-      effectiveNetworks(services, name)
-    )
+function exposesSocket(hostPath: string): boolean {
+  const path = hostPath.length > 1 ? hostPath.replace(/\/+$/, '') : hostPath;
+  return SOCKET_FILE.test(path) || SOCKET_ANCESTORS.includes(path);
+}
+
+function namedVolumeExposesSocket(deployment: Deployment, name: string): boolean {
+  const definition = interpolate(JSON.stringify(deployment.volumes[name] ?? null));
+  const device = (deployment.volumes[name] as { driver_opts?: { device?: string } } | null)
+    ?.driver_opts?.device;
+  return definition.includes('docker.sock') || (!!device && exposesSocket(interpolate(device)));
+}
+
+function volumeExposesSocket(deployment: Deployment, volume: ComposeVolume): boolean {
+  const raw = typeof volume === 'string' ? volume : JSON.stringify(volume);
+  if (raw.includes('docker.sock')) return true;
+  const source = interpolate(
+    typeof volume === 'string' ? volume.split(/:(?![^{]*\})/)[0] : (volume.source ?? '')
   );
-  return Object.keys(services)
-    .filter((name) => mountsDockerSocket(services[name]))
-    .flatMap((name) =>
-      effectiveNetworks(services, name)
-        .filter((network) => appNetworks.has(network))
-        .map((network) => `${name} on ${network}`)
-    );
+  if (source.startsWith('/')) return exposesSocket(source);
+  return namedVolumeExposesSocket(deployment, source);
 }
 
-describe('services that control Docker in the example stacks', () => {
-  test('the guard sees the Portainer stack updater mount the Docker socket', () => {
-    const services = mergedServices([PORTAINER]);
-    expect(Object.keys(services).filter((name) => mountsDockerSocket(services[name]))).toEqual([
-      'tugtainer',
-    ]);
+function serviceByReference(deployment: Deployment, reference: string): string | undefined {
+  const [kind, target] = reference.includes(':') ? reference.split(':') : ['service', reference];
+  return Object.keys(deployment.services).find((name) =>
+    kind === 'container' ? deployment.services[name].container_name === target : name === target
+  );
+}
+
+function controlsHost(deployment: Deployment, name: string, seen: string[] = []): boolean {
+  const service = deployment.services[name];
+  if (service.volumes?.some((volume) => volumeExposesSocket(deployment, volume))) return true;
+  return (service.volumes_from ?? []).some((entry) => {
+    const reference = entry.replace(/:(ro|rw)$/, '');
+    const source = serviceByReference(deployment, reference);
+    if (!source) return true;
+    return !seen.includes(source) && controlsHost(deployment, source, [...seen, name]);
+  });
+}
+
+function networkIdentity(deployment: Deployment, key: string): string {
+  const name = deployment.networks[key]?.name;
+  return name ? interpolate(name) : key;
+}
+
+function attachments(deployment: Deployment, name: string, seen: string[] = []): string[] {
+  const service = deployment.services[name];
+  const mode = service.network_mode;
+  if (mode === HOST_NAMESPACE || mode === 'none') return [mode];
+  if (mode) {
+    const target = serviceByReference(deployment, mode);
+    if (!target) return [`namespace ${mode}`];
+    return seen.includes(target) ? [] : attachments(deployment, target, [...seen, name]);
+  }
+  const keys = networkKeys(service.networks);
+  return (keys.length > 0 ? keys : ['default']).map((key) => networkIdentity(deployment, key));
+}
+
+function isAppService(deployment: Deployment, name: string): boolean {
+  return APP_SERVICE_NAMES.includes(name) || APP_IMAGE.test(deployment.services[name].image ?? '');
+}
+
+function hostControlServices(deployment: Deployment): string[] {
+  return Object.keys(deployment.services).filter((name) => controlsHost(deployment, name));
+}
+
+function hostControlOverlaps(deployment: Deployment): string[] {
+  const appNetworks = new Set(
+    Object.keys(deployment.services)
+      .filter((name) => isAppService(deployment, name))
+      .flatMap((name) => attachments(deployment, name))
+  );
+  return hostControlServices(deployment).flatMap((name) =>
+    attachments(deployment, name)
+      .filter((network) => network === HOST_NAMESPACE || appNetworks.has(network))
+      .map((network) => `${name} on ${network}`)
+  );
+}
+
+function withoutOutbound(deployment: Deployment): string[] {
+  return hostControlServices(deployment).filter((name) => {
+    const networks = attachments(deployment, name);
+    const keyOf = (identity: string) =>
+      Object.keys(deployment.networks).find(
+        (key) => networkIdentity(deployment, key) === identity
+      ) ?? identity;
+    return !networks.some(
+      (network) => network !== 'none' && deployment.networks[keyOf(network)]?.internal !== true
+    );
+  });
+}
+
+function exampleStackFiles(): string[] {
+  return readdirSync(join(REPO_ROOT, 'docs/examples'))
+    .filter((file) => /\.ya?ml$/.test(file))
+    .map((file) => `docs/examples/${file}`)
+    .filter((file) => (Bun.YAML.parse(repoFile(file)) as ComposeStack | null)?.services);
+}
+
+describe('privileged service isolation in the example stacks', () => {
+  test('every example stack file is covered by a deployment case', () => {
+    const covered = new Set(DEPLOYMENTS.flat());
+    expect(exampleStackFiles().filter((file) => !covered.has(file))).toEqual([]);
   });
 
-  test('a socket service that shares the backend network is caught', () => {
-    const services = mergedServices([PORTAINER]);
-    services.tugtainer.networks = ['vroom-network'];
-    expect(socketServicesSharingAppNetworks(services)).toEqual(['tugtainer on vroom-network']);
-    delete services.tugtainer.networks;
-    delete services.backend.networks;
-    expect(socketServicesSharingAppNetworks(services)).toEqual(['tugtainer on default']);
+  test('the guard finds the privileged service in the Portainer stack', () => {
+    expect(hostControlServices(loadDeployment([PORTAINER]))).toEqual(['tugtainer']);
+  });
+
+  test.each([
+    ['a literal mount', '    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]'],
+    ['an interpolated mount', `    volumes: ["\${SOCK:-/var/run/docker.sock}:/sock"]`],
+    ['a long-form bind', '    volumes: [{ type: bind, source: /var/run, target: /host-run }]'],
+    ['a parent directory', '    volumes: ["/run/:/host-run:ro"]'],
+    ['an inherited mount', '    volumes_from: ["holder:ro"]'],
+    ['an unresolved inherited mount', '    volumes_from: ["container:elsewhere"]'],
+  ])('the guard recognises %s', (_label, mount) => {
+    const deployment = fixture(`
+services:
+  holder:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    network_mode: none
+  helper:
+${mount}
+`);
+    expect(hostControlServices(deployment)).toContain('helper');
+  });
+
+  test('the guard recognises a named volume backed by the host path', () => {
+    const deployment = fixture(`
+services:
+  helper:
+    volumes: ["host-run:/host-run"]
+volumes:
+  host-run:
+    driver_opts: { type: none, o: bind, device: "\${RUN_DIR:-/var/run}" }
+`);
+    expect(hostControlServices(deployment)).toEqual(['helper']);
+  });
+
+  test.each([
+    ['the same network key', '    networks: [app-net]', ['helper on app-net']],
+    [
+      'the backend container namespace',
+      '    network_mode: container:example-backend',
+      ['helper on app-net'],
+    ],
+    ['the backend service namespace', '    network_mode: service:backend', ['helper on app-net']],
+    ['the host namespace', '    network_mode: host', ['helper on host']],
+    ['another key naming the same network', '    networks: [alias-net]', ['helper on app-net']],
+  ])('a privileged service sharing %s is caught', (_label, attachment, expected) => {
+    const deployment = fixture(`
+networks:
+  app-net: {}
+  alias-net: { name: app-net, external: true }
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+    container_name: example-backend
+    networks: [app-net]
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+${attachment}
+`);
+    expect(hostControlOverlaps(deployment)).toEqual(expected);
+  });
+
+  test('a privileged service left on the default network beside the backend is caught', () => {
+    const deployment = fixture(`
+services:
+  backend:
+    image: ghcr.io/onlyonebyte/vroom/backend:0.2.0
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+`);
+    expect(hostControlOverlaps(deployment)).toEqual(['helper on default']);
+  });
+
+  test.each([
+    ['an internal network', '    networks: [own-net]\nnetworks:\n  own-net: { internal: true }'],
+    ['no network', '    network_mode: none'],
+  ])('a privileged service on %s is reported as cut off', (_label, attachment) => {
+    const deployment = fixture(`
+services:
+  helper:
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+${attachment}
+`);
+    expect(withoutOutbound(deployment)).toEqual(['helper']);
   });
 
   test.each(DEPLOYMENTS.map((files) => [files.join(' + '), files]))(
-    '%s keeps every Docker socket service off the backend, frontend and tunnel networks',
+    '%s keeps privileged services apart from the app and able to reach out',
     (_label, files) => {
-      const services = mergedServices(files as string[]);
-      expect(services.backend).toBeDefined();
-      expect(socketServicesSharingAppNetworks(services)).toEqual([]);
+      const deployment = loadDeployment(files as string[]);
+      expect(deployment.services.backend).toBeDefined();
+      expect(hostControlOverlaps(deployment)).toEqual([]);
+      expect(withoutOutbound(deployment)).toEqual([]);
     }
   );
 });

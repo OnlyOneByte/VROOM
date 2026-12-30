@@ -113,7 +113,7 @@ services:
       SCHEDULE: "0 */1 * * *"
     restart: unless-stopped
     networks:
-      # Its own network, so no other container in the stack can reach a dashboard that drives the socket.
+      # Its own network, apart from the app containers.
       - tugtainer-network
 
 volumes:
