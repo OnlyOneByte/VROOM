@@ -8,6 +8,7 @@ import { logger } from '../../../utils/logger';
 import { backupService } from '../../sync/backup';
 import { decryptRefreshToken } from '../domains/storage/registry';
 import { GoogleDriveService } from './google-drive-service';
+import { newerMirrorError, parseSheetRows, recordedMirrorVersion } from './sheets-mirror-version';
 
 // Hand-maintained: a schema column missing here is silently dropped from backups.
 export const SHEET_HEADERS = {
@@ -470,6 +471,7 @@ export class GoogleSheetsService {
     let spreadsheetId: string;
     if (existingSpreadsheet) {
       spreadsheetId = existingSpreadsheet.id;
+      await this.refuseNewerMirror(spreadsheetId);
     } else {
       const spreadsheet = await this.createSpreadsheet(spreadsheetName);
       if (!spreadsheet.spreadsheetId) {
@@ -555,6 +557,17 @@ export class GoogleSheetsService {
           title: sheet.properties?.title || 'Untitled',
         })) || [],
     };
+  }
+
+  private async refuseNewerMirror(spreadsheetId: string): Promise<void> {
+    const { sheets } = await this.getSpreadsheetInfo(spreadsheetId);
+    if (!sheets.some((sheet) => sheet.title === SHEET_METADATA_TAB)) return;
+    const grid = await this.readSheetData(
+      spreadsheetId,
+      `${SHEET_METADATA_TAB}!A:${SHEET_READ_LAST_COLUMN}`
+    );
+    const refusal = newerMirrorError(recordedMirrorVersion(grid));
+    if (refusal) throw refusal;
   }
 
   private async ensureRequiredSheets(spreadsheetId: string): Promise<void> {
@@ -721,11 +734,11 @@ export class GoogleSheetsService {
         ? []
         : await this.readSheetData(spreadsheetId, `${title}!A:${SHEET_READ_LAST_COLUMN}`);
       if (key === 'expenses') expenseHeaders = grid[0] ?? [];
-      records[key] = this.parseSheetData(grid);
+      records[key] = parseSheetRows(grid);
     }
 
     const [written] = presentTabs.has(SHEET_METADATA_TAB)
-      ? this.parseSheetData(
+      ? parseSheetRows(
           await this.readSheetData(
             spreadsheetId,
             `${SHEET_METADATA_TAB}!A:${SHEET_READ_LAST_COLUMN}`
@@ -755,22 +768,6 @@ export class GoogleSheetsService {
       },
       ...records,
     };
-  }
-
-  private parseSheetData(sheetData: (string | number | boolean)[][]): Record<string, unknown>[] {
-    if (sheetData.length === 0) return [];
-
-    const headers = sheetData[0] as string[];
-    const rows = sheetData.slice(1);
-
-    return rows.map((row) => {
-      const obj: Record<string, unknown> = {};
-      for (let i = 0; i < headers.length; i++) {
-        const cell = row[i];
-        obj[headers[i]] = cell === undefined || cell === '' ? null : String(cell);
-      }
-      return obj;
-    });
   }
 }
 
