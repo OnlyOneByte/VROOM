@@ -4,7 +4,6 @@ import {
   createTestApp,
   type DataEnvelope,
   json,
-  ON_POSTGRES,
   type RequestFn,
   SETUP_TIMEOUT_MS,
   type TestApp,
@@ -17,11 +16,7 @@ interface SummaryBody {
   currency?: string;
 }
 
-const budgets: { routes: Record<string, { sqlite: number; postgres: number }> } = await Bun.file(
-  `${import.meta.dir}/../../../../query-budgets.json`
-).json();
-const SUMMARY_BUDGET =
-  budgets.routes['GET /api/v1/expenses/summary']?.[ON_POSTGRES ? 'postgres' : 'sqlite'];
+const WARM_SUMMARY_TRACE = { statements: 2, roundTrips: 2 };
 
 let ctx: TestApp;
 let asB: RequestFn;
@@ -92,20 +87,27 @@ describe('expense summary currency', () => {
     expect(await summaryOf(asB)).toMatchObject({ totalAmount: 0, currency: 'GBP' });
   });
 
-  test('after the owner changes currency, the next shared summary carries the new one', async () => {
+  test('after the owner changes currency, the next shared summary carries the new one at its scale', async () => {
     const vehicleId = await carWithExpense();
     await setCurrency(ctx.authed, 'EUR');
     await setCurrency(asB, 'GBP');
     await shareWithB(vehicleId);
-    expect((await summaryOf(asB, `&vehicleId=${vehicleId}`)).currency).toBe('EUR');
+    expect(await summaryOf(asB, `&vehicleId=${vehicleId}`)).toMatchObject({
+      totalAmount: 75,
+      currency: 'EUR',
+    });
 
-    await setCurrency(ctx.authed, 'CHF');
+    await setCurrency(ctx.authed, 'JPY');
 
-    expect((await summaryOf(asB, `&vehicleId=${vehicleId}`)).currency).toBe('CHF');
-    expect((await summaryOf(ctx.authed)).currency).toBe('CHF');
+    expect(await summaryOf(asB, `&vehicleId=${vehicleId}`)).toMatchObject({
+      totalAmount: 75,
+      currency: 'JPY',
+    });
+    expect(await summaryOf(ctx.authed)).toMatchObject({ totalAmount: 75, currency: 'JPY' });
+    expect(await summaryOf(asB)).toMatchObject({ totalAmount: 0, currency: 'GBP' });
   });
 
-  test('adding the currency stays within the route budget', async () => {
+  test('adding the currency sends no extra statement on the warm summary paths', async () => {
     const vehicleId = await carWithExpense();
     await shareWithB(vehicleId);
     const calls: [RequestFn, string][] = [
@@ -116,7 +118,11 @@ describe('expense summary currency', () => {
     for (const [request, query] of calls) {
       await summaryOf(request, query);
       const { live } = await traceStatements(() => summaryOf(request, query));
-      expect({ query, ok: live.sent.length <= SUMMARY_BUDGET }).toEqual({ query, ok: true });
+      expect({
+        query,
+        statements: live.sent.length,
+        roundTrips: live.sent.length - live.riders.length,
+      }).toEqual({ query, ...WARM_SUMMARY_TRACE });
     }
   });
 });
