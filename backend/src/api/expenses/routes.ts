@@ -99,7 +99,6 @@ import {
   importAccount,
   odometerCheck,
   oneStatementEdit,
-  ownerCurrencyAtCheck,
   payerChange,
   requireSplitWriteAccess,
   scaleOf,
@@ -549,11 +548,9 @@ routes.get(
       timeZone,
     });
 
-    const currency = await ownerCurrencyAtCheck(c, scope.userId, vehicleId);
-
     return c.json({
       success: true,
-      data: { ...expenseSummaryToApi(summary, minorUnitScale(currency)), currency },
+      data: expenseSummaryToApi(summary, await moneyScaleAtCheck(c, scope.userId, vehicleId)),
     });
   }
 );
@@ -597,7 +594,10 @@ routes.get(
 
     const scope = await resolveExpenseReadScope(vehicleId, user.id, c);
     const isSharedExport = scope.userId !== user.id;
-    const currency = await ownerCurrencyAtCheck(c, scope.userId, vehicleId);
+    const currency =
+      currencyAtCheck(c, scope.userId, vehicleId) ||
+      (await repos().preferences.getByUserId(scope.userId))?.currencyUnit ||
+      'USD';
     const scale = minorUnitScale(currency);
     const [rows, vehicles, sharedVehicles] = await Promise.all([
       repos().expenses.findAll({

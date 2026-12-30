@@ -183,7 +183,6 @@ interface ApiExpenseSummary {
   recentAmount: number;
   categoryBreakdown: Array<{ category: string; amount: number }>;
   monthlyTrend: Array<{ period: string; amount: number }>;
-  currency?: string;
 }
 
 interface ApiReminder {
@@ -221,9 +220,7 @@ describe('assistant tools report the SAME money as the HTTP routes (dollars, not
     expect(tool.categoryBreakdown.find((r) => r.category === 'fuel')?.amount).toBe(
       FUEL_ONE + FUEL_TWO
     );
-    const { currency, ...routeMoney } = route;
-    expect(currency).toBe('USD');
-    expect(tool).toEqual(routeMoney);
+    expect(tool).toEqual(route);
   });
 
   test('getFuelStats: cost fields match GET /analytics/fuel-stats', async () => {
@@ -350,9 +347,7 @@ describe('assistant tools scope a shared vehicle to the OWNER books, like the ro
 
     expect(tool.expenseCount).toBe(ALL_TIME_EXPENSE_COUNT - 1);
     expect(tool.totalAmount).toBe(WINDOW_EXPENSES);
-    const { currency, ...routeMoney } = route;
-    expect(currency).toBe('USD');
-    expect(tool).toEqual(routeMoney);
+    expect(tool).toEqual(route);
   });
 
   test("getFuelStats for a sharee matches the sharee's own GET /analytics/fuel-stats", async () => {
