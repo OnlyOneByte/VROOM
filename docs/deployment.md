@@ -771,6 +771,8 @@ holding your `docker-compose.yml` and `.env`:
 ```
 
 The Portainer stack bundles Tugtainer, which does the same hourly for labelled containers.
+It runs on a network of its own (`tugtainer-network`), apart from the backend, frontend and tunnel,
+and keeps its outbound access for image pulls.
 
 #### Upgrading to 0.1.0
 

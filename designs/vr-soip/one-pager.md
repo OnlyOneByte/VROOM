@@ -67,15 +67,20 @@ The shared order is: per-user advisory lock (`lockAccountMoney(target)`) → `us
 
 ### AC3: the purge never deletes a car accepted after grace start
 
-- `deletion-purge.ts` `hasLinkedCar` gains a second clause, `acceptedUnlessClearlyBeforeGraceStart`.
-  It covers an owned car with an accepted transfer to the leaver whose `decided_at` can't be shown to
-  be before grace start:
-  - `decided_at >= deletion_requested_at` (`>=`: a tie within the same second refuses);
+- `deletion-purge.ts` `hasLinkedCar` gains a second clause, `acceptedNearOrAfterGraceStart`. It covers
+  an owned car with an accepted transfer to the leaver whose `decided_at` can't be shown to be before
+  grace start:
+  - `decided_at >= deletion_requested_at - ACCEPT_CLOCK_MARGIN`, with a fixed margin of 24 hours;
   - or `decided_at` is NULL, as on a legacy-shaped row;
   - or `deletion_requested_at` is NULL, so the two can't be compared.
 
-  Unknown means refuse. Only a car whose known `decided_at` is earlier than a known grace start is
-  read as accepted before grace start, and it is still purged with the account as before.
+  `accept.ts` stamps `decided_at` at plan time, before its locks and the move commit, on both the old
+  path and this one, so `decided_at` can trail the real move by up to one request's duration. The
+  margin exceeds any request's duration, so an unknown order refuses. Only a car accepted more than
+  24 hours before grace start is read as accepted before it, and it is still purged with the account
+  as before. The cost: an account that received a car in the 24 hours before its deletion was
+  scheduled stays blocked until the car is handed back. The purge refuses rather than deletes, so no
+  data is lost. How `accept.ts` stamps `decided_at` doesn't change (AC4).
 - The clause is in the same query, under the same purge transaction and locks, and gives the same
   `shared` blocker. The "Account deletion stays blocked" log line is unchanged.
 - An acceptance still in flight at grace expiry:
@@ -104,9 +109,9 @@ lock joins the existing `moveLocks` statement.
   - the 409 with nothing moved;
   - a self-service schedule and an admin schedule that land between the plan and the move;
   - the old "offer changed" refusal, kept;
-  - the purge with a car accepted after grace start, in the same second, on a legacy-shaped row with
-    a NULL `decided_at`, and on an account with a NULL grace start (all refuse as `shared`), and
-    before grace start (that car is still purged);
+  - the purge with a car accepted after grace start, in the same second, on legacy-shaped rows with
+    `decided_at` 1 minute and 23 hours before grace start or NULL, and on an account with a NULL
+    grace start (all refuse as `shared`), and 25 hours before grace start (that car is still purged);
   - the lock-order SQL for both routes.
 - `auth/__tests__/account-deletion-transfer-two-connections.test.ts` runs on real Postgres, in
   `test:postgres-locks` and `postgres-suites.txt`. It uses `pg_blocking_pids` and no sleeps, and covers:
@@ -149,7 +154,7 @@ lock. It will be filed as a follow-up and not engineered here.
 | Shared order: advisory → users in JS id order → sessions, in one helper used by both routes | two-way | Unmerged; after merge, edit two call sites and one test | nothing |
 | Accept locks `users(to)` FOR SHARE last in the existing `moveLocks` statement, and re-checks pending in the UPDATE | two-way | Remove one lock target and one predicate | nothing |
 | New API error code `account_pending_deletion` (409) on accept | one-way (released API contract once shipped) | Clients may key on the code; renaming it later breaks them | nothing beyond the code name, which the ticket specifies |
-| Purge treats a car accepted at or after grace start as `shared`, with `>=` (ties refuse), and a NULL `decided_at` or grace start as `shared` too (unknown refuses) | two-way | Drop one OR clause | nothing; fails safe |
+| Purge treats a car as `shared` when its accepted transfer to the leaver has `decided_at >= deletion_requested_at - 24h` (`ACCEPT_CLOCK_MARGIN`, since `decided_at` is the plan time), or a NULL `decided_at` or grace start (unknown refuses) | two-way | Change one constant or drop one OR clause | nothing; fails safe, no data loss: a car received in the 24h before scheduling keeps the account blocked until it is handed back |
 | sessions/end Postgres budget 9 → 11, measured count, debt entry kept on #3545 | two-way | Edit two JSON values | nothing |
 | "Normal refusal audit row" = existing `shared` outcome and log line, with no new audit row | two-way pending a TPM ruling | Adding an audit row later is additive | nothing |
 | Refusal code comes from the move statement's own snapshot, not a reread after commit | two-way | Swap the flag for a reread | nothing |
