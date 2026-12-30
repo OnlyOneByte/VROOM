@@ -1094,6 +1094,25 @@ async function signedOutUser(ctx: TestApp): Promise<PreparedCall> {
   return adminCall(ctx, `/api/v1/admin/users/${id}/sessions/end`, {}, check);
 }
 
+async function adminDeletionPreview(ctx: TestApp): Promise<PreparedCall> {
+  const leaver = await createInvitee(ctx, 'budget-preview-leaver');
+  const sharee = await createInvitee(ctx, 'budget-preview-sharee');
+  const carId = 'budget-preview-leaver-car';
+  await seedCar(ctx, carId, leaver.id);
+  await ctx.sql.run(
+    "INSERT INTO vehicle_shares (id, vehicle_id, owner_id, shared_with_id, level, status, invited_email) VALUES (?, ?, ?, ?, 'editor', 'accepted', ?)",
+    [`${carId}-share`, carId, leaver.id, sharee.id, sharee.email]
+  );
+  const check = expectData({ sharedVehicleCount: 1 });
+  return adminCall(ctx, `/api/v1/admin/users/${leaver.id}/deletion`, {}, check);
+}
+
+async function adminScheduledDeletion(ctx: TestApp): Promise<PreparedCall> {
+  const leaver = await createInvitee(ctx, 'budget-admin-deleted');
+  const path = `/api/v1/admin/users/${leaver.id}/deletion`;
+  return adminCall(ctx, path, { body: { confirm: leaver.email } }, expectData({ id: leaver.id }));
+}
+
 const signupConfig = CONFIG.signup as { mode?: string };
 const signupModeWas = signupConfig.mode;
 
@@ -1755,6 +1774,8 @@ const BUDGET_SCENARIOS: Record<string, (ctx: TestApp) => Promise<PreparedCall>> 
   'POST /api/v1/admin/users/:id/disable': (ctx) => disabledUser(ctx),
   'POST /api/v1/admin/users/:id/enable': (ctx) => enabledUser(ctx),
   'POST /api/v1/admin/users/:id/sessions/end': (ctx) => signedOutUser(ctx),
+  'GET /api/v1/admin/users/:id/deletion': (ctx) => adminDeletionPreview(ctx),
+  'POST /api/v1/admin/users/:id/deletion': (ctx) => adminScheduledDeletion(ctx),
   'PUT /api/v1/admin/signup': (ctx) => toggledSignupMode(ctx),
   'POST /api/v1/shares/:id/resend': (ctx) => ownerResendsPendingShare(ctx),
   'POST /api/v1/shares/:id/accept': (ctx) => inviteeAnswersPendingShare(ctx, 'accept'),

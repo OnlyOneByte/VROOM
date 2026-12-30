@@ -63,6 +63,14 @@ export interface ScheduledDeletion {
 export interface DeletionAccount {
   id: string;
   sessionId: string;
+  actorId?: string;
+}
+
+export interface ScheduleGuard {
+  lock: (tx: AppHandle) => Promise<void>;
+  refuse: (tx: AppHandle) => Promise<void>;
+  writesOnlyIf: (db: AppHandle) => SQL;
+  refuseShared: () => Promise<Error>;
 }
 
 export class SharedVehiclesError extends AppError {
@@ -216,7 +224,8 @@ function armUpdate(
   db: AppHandle,
   account: DeletionAccount,
   now: Date,
-  adminsChecked: boolean
+  adminsChecked: boolean,
+  guard?: ScheduleGuard
 ): SQL {
   const requestedAt = secondsOf(now);
   const open = and(
@@ -224,6 +233,7 @@ function armUpdate(
     isNull(users.deletionDueAt),
     sql`exists (${liveSession(account.sessionId)})`,
     notExists(sharedCarsOf(db, account.id, now)),
+    guard?.writesOnlyIf(db),
     adminsChecked ? undefined : sql`not ${roleManageGrantOf(account.id)}`
   );
   return sql`update ${users} set ${REQUESTED_AT} = ${requestedAt}, ${DUE_AT} = ${dueSecondOf(now)} where ${open} returning ${DEADLINE}`;
@@ -233,14 +243,14 @@ function pendingDeadline(userId: string): SQL {
   return sql`select ${DEADLINE} from ${users} where ${and(eq(users.id, userId), isNotNull(users.deletionDueAt))}`;
 }
 
-function scheduledAudit(userId: string, now: Date) {
+function scheduledAudit(account: DeletionAccount, now: Date) {
   return {
     id: createId(),
     ...auditRow({
       action: 'account.deletion_scheduled',
-      actorUserId: userId,
+      actorUserId: account.actorId ?? account.id,
       targetType: 'user',
-      targetId: userId,
+      targetId: account.id,
       details: { graceDays: DELETION_GRACE_DAYS },
     }),
     occurredAt: now.getTime(),
@@ -259,11 +269,12 @@ async function writeInOneStatement(
   db: AppHandle,
   account: DeletionAccount,
   now: Date,
-  adminsChecked: boolean
+  adminsChecked: boolean,
+  guard?: ScheduleGuard
 ): Promise<{ outcome: ScheduleOutcome; manager: boolean }> {
   const audit = insertSelect(
     auditEvents,
-    scheduledAudit(account.id, now),
+    scheduledAudit(account, now),
     sql`where exists (select 1 from r)`
   );
   const notices = storageNoticesInsert(
@@ -273,7 +284,7 @@ async function writeInOneStatement(
     sql`exists (select 1 from r)`
   );
   const manager = adminsChecked ? sql`false` : roleManageGrantOf(account.id);
-  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), n as (${notices} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
+  const write = sql`with s as (${liveSession(account.sessionId)}), r as (${armUpdate(db, account, now, adminsChecked, guard)}), p as (${pendingDeadline(account.id)}), a as (${audit} returning 1), n as (${notices} returning 1), d as (delete from ${sessions} where ${sessions.userId} = ${account.id} and exists (select 1 from s) and (exists (select 1 from r) or exists (select 1 from p)) returning 1) select coalesce((select requested_at from r), (select requested_at from p)) as requested_at, coalesce((select due_at from r), (select due_at from p)) as due_at, exists (select 1 from s) as live, ${manager} as manager`;
   const locks = adminsChecked ? [] : [...roleManagersLock(), userLock(account.id)];
   const [row] = await writeUnderLocks<StatementRow>(db, locks, write);
   return { outcome: outcomeOf(row, Boolean(row?.live)), manager: Boolean(row?.manager) };
@@ -282,13 +293,14 @@ async function writeInOneStatement(
 async function writeInSteps(
   tx: AppHandle,
   account: DeletionAccount,
-  now: Date
+  now: Date,
+  guard?: ScheduleGuard
 ): Promise<ScheduleOutcome> {
   const live = (await rawAll(tx, liveSession(account.sessionId))).length > 0;
   if (!live) return 'signed_out';
-  const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true));
+  const [armed] = await rawAll<DeadlineRow>(tx, armUpdate(tx, account, now, true, guard));
   if (armed) {
-    await tx.insert(auditEvents).values(scheduledAudit(account.id, now));
+    await tx.insert(auditEvents).values(scheduledAudit(account, now));
     await rawAll(tx, storageNoticesInsert(account.id, dueSecondOf(now), now));
   }
   const [pending] = armed ? [] : await rawAll<DeadlineRow>(tx, pendingDeadline(account.id));
@@ -299,32 +311,44 @@ async function writeInSteps(
   return outcome;
 }
 
-function writeKeepingAnAdmin(account: DeletionAccount, now: Date): Promise<ScheduleOutcome> {
+function writeKeepingAnAdmin(
+  account: DeletionAccount,
+  now: Date,
+  guard?: ScheduleGuard
+): Promise<ScheduleOutcome> {
   return appContext().asyncDb.transaction(async (tx) => {
-    await lockAll(tx, [...roleManagersLock(), userLock(account.id)]);
+    if (guard) await guard.lock(tx);
+    else await lockAll(tx, [...roleManagersLock(), userLock(account.id)]);
+    await guard?.refuse(tx);
     if (!(await leavesAnAdmin(tx, account.id))) throw new LastAdminError();
     if (dbCapabilities().oneStatement) {
-      return (await writeInOneStatement(tx, account, now, true)).outcome;
+      return (await writeInOneStatement(tx, account, now, true, guard)).outcome;
     }
-    return writeInSteps(tx, account, now);
+    return writeInSteps(tx, account, now, guard);
   });
 }
 
-async function writeRequest(account: DeletionAccount, now: Date): Promise<ScheduleOutcome> {
-  if (!dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now);
+async function writeRequest(
+  account: DeletionAccount,
+  now: Date,
+  guard?: ScheduleGuard
+): Promise<ScheduleOutcome> {
+  if (guard || !dbCapabilities().oneStatement) return writeKeepingAnAdmin(account, now, guard);
   const { outcome, manager } = await writeInOneStatement(appContext().asyncDb, account, now, false);
   return manager && outcome === 'shared' ? writeKeepingAnAdmin(account, now) : outcome;
 }
 
 export async function scheduleDeletion(
   account: DeletionAccount,
-  now = new Date()
+  now = new Date(),
+  guard?: ScheduleGuard
 ): Promise<ScheduledDeletion> {
-  const outcome = await writeRequest(account, now);
+  const outcome = await writeRequest(account, now, guard);
   if (outcome === 'signed_out') {
     throw new AuthenticationError('Sign in again to delete this account');
   }
   if (outcome === 'shared') {
+    if (guard) throw await guard.refuseShared();
     throw new SharedVehiclesError((await deletionPreview(account.id, now)).sharedVehicles);
   }
   return outcome;

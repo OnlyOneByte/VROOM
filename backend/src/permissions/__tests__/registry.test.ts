@@ -116,11 +116,7 @@ describe('the app registry', () => {
   });
 
   test('exactly the permissions no route uses yet are planned', () => {
-    expect(ids((d) => d.planned)).toEqual([
-      'server.ai.use',
-      'server.users.delete',
-      'vehicle.community.manage',
-    ]);
+    expect(ids((d) => d.planned)).toEqual(['server.ai.use', 'vehicle.community.manage']);
   });
 
   test('every permission that is not planned guards something', () => {

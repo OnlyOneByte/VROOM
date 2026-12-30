@@ -9,6 +9,7 @@ import {
   isNull,
   lte,
   ne,
+  notExists,
   notInArray,
   or,
   type SQL,
@@ -71,7 +72,7 @@ interface DueRequest {
 const share = (rows: SQL): LockTarget => ({ strength: 'share', rows });
 const update = (rows: SQL): LockTarget => ({ strength: 'update', rows });
 
-function locksOnItsOwnRows(userId: string): LockTarget[] {
+export function locksOnItsOwnRows(userId: string): LockTarget[] {
   return [
     share(sql`select 1 from ${userPreferences} where ${eq(userPreferences.userId, userId)}`),
     update(
@@ -146,7 +147,7 @@ async function lockDueAccount(tx: AppHandle, userId: string, now: Date): Promise
   return true;
 }
 
-async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
+function linkedCarOf(tx: AppHandle, userId: string): SQL | undefined {
   const anyShare = tx
     .select({ id: vehicleShares.id })
     .from(vehicleShares)
@@ -157,12 +158,31 @@ async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
     .where(
       and(eq(vehicleTransfers.vehicleId, vehicles.id), eq(vehicleTransfers.status, 'pending'))
     );
+  return and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer)));
+}
+
+export async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boolean> {
   const linked = await tx
     .select({ id: vehicles.id })
     .from(vehicles)
-    .where(and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer))))
+    .where(linkedCarOf(tx, userId))
     .limit(1);
   return linked.length > 0;
+}
+
+export function noLinkedCarOf(db: AppHandle, userId: string): SQL {
+  return notExists(db.select({ id: vehicles.id }).from(vehicles).where(linkedCarOf(db, userId)));
+}
+
+function linkedCarsCounted(db: AppHandle, userId: string) {
+  return db
+    .select({ count: sql<number>`cast(count(*) as integer)`.mapWith(Number) })
+    .from(vehicles)
+    .where(linkedCarOf(db, userId));
+}
+
+export function linkedCarCountOf(db: AppHandle, userId: string): SQL<number> {
+  return sql<number>`(${linkedCarsCounted(db, userId)})`.mapWith(Number);
 }
 
 const nothingAtItsStorage = (): OthersPhotosAtItsStorage => ({

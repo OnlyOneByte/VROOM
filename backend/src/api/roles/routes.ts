@@ -26,8 +26,8 @@ import {
   resolverFor,
 } from '../../permissions/grants';
 import { PERMISSION_REGISTRY } from '../../permissions/registry';
-import type { Resource } from '../../permissions/resolve';
-import { keepingARoleManager } from '../../permissions/role-managers';
+import type { Resolver, Resource } from '../../permissions/resolve';
+import { holdRoleManagers, keepingARoleManager } from '../../permissions/role-managers';
 import { DEMO_ROLE_KEY, type RoleScope } from '../../permissions/roles';
 import { readJsonBody } from '../../utils/request-body';
 import { commonSchemas, zValidator } from '../../utils/validation';
@@ -108,9 +108,9 @@ async function authorityAt(
   c: Context,
   db: AppHandle,
   scope: RoleScope,
-  scopeId: string | null | undefined
+  scopeId: string | null | undefined,
+  resolver: Resolver = requestResolver(c)
 ): Promise<Authority> {
-  const resolver = requestResolver(c);
   if (scope === 'server') {
     if (scopeId) throw new ValidationError('A server role or override takes no scopeId');
     enforce(resolver.can(ROLE_MANAGE_PERMISSION, SERVER), 'Role');
@@ -386,15 +386,27 @@ function refuseDemoRole(role: Role, change: AssignmentChange): void {
   }
 }
 
+type GrantsAt = (c: Context, tx: AppHandle, role: Role) => Promise<Resolver>;
+
+const requestGrants: GrantsAt = async (c) => requestResolver(c);
+
+const grantsUnderRoleManagersLock: GrantsAt = async (c, tx, role) => {
+  if (role.scope !== 'server') return requestResolver(c);
+  await holdRoleManagers(tx);
+  return resolverFor(c.get('user').id, [SERVER], tx);
+};
+
 async function assignable(
   c: Context,
   tx: AppHandle,
   input: z.infer<typeof assignmentSchema>,
-  change: AssignmentChange
+  change: AssignmentChange,
+  grantsAt: GrantsAt = requestGrants
 ) {
   const role = await findRole(tx, input.roleId);
   refuseDemoRole(role, change);
-  const authority = await authorityAt(c, tx, role.scope, input.scopeId);
+  const resolver = await grantsAt(c, tx, role);
+  const authority = await authorityAt(c, tx, role.scope, input.scopeId, resolver);
   if (role.scope === 'vehicle' && !role.builtIn && role.ownerUserId !== authority.ownerId) {
     throw new NotFoundError('Role');
   }
@@ -418,7 +430,13 @@ assignmentRoutes.post(
     const input = c.req.valid('json');
     try {
       const created = await inTransaction(async (tx) => {
-        const { role, scopeId } = await assignable(c, tx, input, 'given out');
+        const { role, scopeId } = await assignable(
+          c,
+          tx,
+          input,
+          'given out',
+          grantsUnderRoleManagersLock
+        );
         const row = await repo.insertAssignment(tx, {
           userId: input.userId,
           roleId: role.id,

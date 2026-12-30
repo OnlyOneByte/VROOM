@@ -911,6 +911,14 @@ Anyone whose role holds `server.users.manage` (admins, by default) can turn an a
 - **Signing an account out everywhere** ends its sessions but leaves it on, so it can sign in again at once. The account sees it in its recent activity and it is in the audit log, both with the number of sessions that were still live. When it had no live sessions, nothing is recorded.
 - **In the app**, these are on **More → Admin → Users** (`/admin/users`): search and filter accounts, approve or reject waiting ones, and open **Manage** to make an account admin or remove it, turn it off or on, or sign it out everywhere. Server roles are on the **Roles** tab and sign-up settings on **Server settings** (`/admin/settings`; the old `/settings/server` link goes there).
 
+## Deleting accounts
+
+Anyone whose role holds `server.users.delete` (admins, by default) can delete another account from its **Manage** sheet (API: `POST /api/v1/admin/users/:id/deletion` with `{ "confirm": "<the account's email>" }`). It follows the same lifecycle as deleting your own account: the account is signed out everywhere at once, and it and everything it owns are deleted after 7 days. Signing in before then cancels the deletion, so turn the account off first if it must not come back.
+
+- **Shared cars come first.** While a car the account owns still has a share in any state (accepted, invited, declined, revoked or expired) or an open hand-over offer, the deletion is refused with `409` and code `has_shared_cars`, and nothing is scheduled. The account's owner must hand those cars over or delete them first; an admin can't do it for them. `GET /api/v1/admin/users/:id/deletion` shows only counts: how many vehicles, expenses, photos, trips and insurance policies go, and how many cars are still shared. These are the same cars that would stop the purge.
+- **Limits:** you can't delete your own account here (use Settings) or the demo account. Only someone who can manage roles can delete an account whose roles let it manage roles, even while that account is turned off, and the server always keeps a full admin. The server first takes the account's own lock (the one a restore and a currency change take), then the role-changes lock, the account's settings, the account's cars and its account row, and only then rereads these, that the caller's session is still live and unexpired and still holds `server.users.delete`, and the shared cars, in the same transaction as the write. The typed email must be the account's own.
+- **Recorded:** scheduling the deletion is in the audit log under the admin who did it, written in the same transaction. A refused request writes nothing. The purge adds its own row when the account is gone.
+
 ## Recovering admin access
 
 If no one can manage the server any more (every admin is turned off, or there is no admin), run the recovery command on the host. It needs direct access to the database and has no web route.

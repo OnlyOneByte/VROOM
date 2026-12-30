@@ -1,5 +1,9 @@
 {
   "overBudget": {
+    "POST /api/v1/admin/users/:id/deletion": {
+      "issue": "#3545",
+      "postgres": 12
+    },
     "POST /api/v1/auth/deletion": {
       "issue": "#3545",
       "postgres": 8
@@ -246,7 +250,7 @@
     },
     "POST /api/v1/role-assignments": {
       "issue": "#3545",
-      "postgres": 9
+      "postgres": 12
     },
     "DELETE /api/v1/role-assignments": {
       "issue": "#3545",

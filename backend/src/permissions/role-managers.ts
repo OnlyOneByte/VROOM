@@ -3,7 +3,7 @@ import { rawAll, writerLock } from '../db/dialect';
 import type { AppDb, AppHandle, AppTx } from '../db/handle';
 import { type LockTarget, lockKey } from '../db/row-locks';
 import { permissionOverrides, roleAssignments, rolePermissions, users } from '../db/schema';
-import { ConflictError } from '../errors';
+import { ConflictError, ForbiddenError } from '../errors';
 import {
   type MemberRow,
   memberAccessFromRows,
@@ -11,7 +11,7 @@ import {
   ROLE_MANAGE_PERMISSION,
   resolverFor,
 } from './grants';
-import { isDemoActor, type Resource } from './resolve';
+import { isDemoActor, type Resolver, type Resource } from './resolve';
 import { FULL_ADMIN_PERMISSIONS } from './server-admins';
 
 const ROLE_MANAGERS_LOCK = 'role-managers';
@@ -43,14 +43,20 @@ function leaverAndRemainingManagers(leaving: string): SQL {
   return sql`(select ${users.id} from ${users} where ${eq(users.id, leaving)} or (${remaining}))`;
 }
 
-function countingTheLeaversGrants(rows: readonly MemberRow[], leaving: string): MemberRow[] {
+function signInIgnored(rows: readonly MemberRow[], userId: string): MemberRow[] {
   return rows.map((row) =>
-    row.k === 'actor' && String(row.a) === leaving ? { ...row, b: '0' } : row
+    row.k === 'actor' && String(row.a) === userId ? { ...row, b: '0' } : row
   );
 }
 
+async function grantsIgnoringSignIn(tx: AppHandle, userId: string): Promise<Resolver | undefined> {
+  const rows = signInIgnored(await rawAll<MemberRow>(tx, memberAccessQuery([userId], [])), userId);
+  const { resolvers } = await memberAccessFromRows(rows, [userId], []);
+  return resolvers.get(userId);
+}
+
 export async function leavesAnAdmin(tx: AppHandle, leaving: string): Promise<boolean> {
-  const rows = countingTheLeaversGrants(
+  const rows = signInIgnored(
     await rawAll<MemberRow>(tx, memberAccessQuery(leaverAndRemainingManagers(leaving), [])),
     leaving
   );
@@ -116,4 +122,15 @@ export async function keepingARoleManager<T>(
     }
     return result;
   });
+}
+
+export async function refuseOutranking(
+  tx: AppHandle,
+  actor: Resolver,
+  targetId: string,
+  refusal: string
+): Promise<void> {
+  if (actor.can(ROLE_MANAGE_PERMISSION, SERVER).allow) return;
+  const target = await grantsIgnoringSignIn(tx, targetId);
+  if (target?.can(ROLE_MANAGE_PERMISSION, SERVER).allow) throw new ForbiddenError(refusal);
 }
