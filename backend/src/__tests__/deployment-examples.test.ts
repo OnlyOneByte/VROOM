@@ -462,26 +462,31 @@ describe('the Litestream example', () => {
     expect(runs[1]).toContain('-p 127.0.0.1:');
   });
 
-  test('the restore drill gives the restore container only the Litestream settings, no live volume or network, and a fresh output directory', () => {
-    const words = drillRestoreWords();
-    const flagValues = (flag: string) =>
-      words.flatMap((word, index) => (word === flag ? [words[index + 1]] : []));
-    const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeEnvironments).services.litestream;
-    const allowed = (addOn?.environment ?? []).map((entry) => entry.split('=')[0]).sort();
-    expect(allowed).toHaveLength(4);
-    expect(words.filter((word) => word.startsWith('--env') || word.endsWith('.env'))).toEqual([]);
-    expect(flagValues('-e').sort()).toEqual(allowed);
-    expect(words.filter((word) => /^--(network|net|volumes-from|mount)\b/.test(word))).toEqual([]);
-    expect(flagValues('-v').map((mount) => mount.split(':')[0])).toEqual([
-      '"$PWD/litestream.yml',
-      '"$DRILL',
-    ]);
-    expect(words.at(-1)).toBe('&&');
+  test('restore drill passes only the backup settings', () => {
+    const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeLitestream).services.litestream;
+    const names = (addOn?.environment ?? []).map((entry) => entry.split('=')[0]);
+    expect(names).toHaveLength(4);
 
-    const block = drillBlock();
-    expect(block).toContain('DRILL="$(mktemp -d)"');
-    expect(block).not.toContain('mkdir');
-    expect(block.match(/rm -rf \S+/g)).toEqual(['rm -rf "$DRILL"']);
+    expect(drillRestoreWords().join(' ')).toBe(
+      [
+        'docker run --rm --user "$(id -u):$(id -g)"',
+        '-v "$PWD/litestream.yml:/etc/litestream.yml:ro" -v "$dir:/out"',
+        ...names.map((name) => `-e ${name}`),
+        `${addOn?.image} restore -o /out/vroom.db /data/vroom.db &&`,
+      ].join(' ')
+    );
+
+    const lines = drillBlock()
+      .split('\n')
+      .map((line) => line.trim());
+    expect(lines.slice(2, 10)).toEqual([
+      '(',
+      ...names.map((name) => `: "\${${name}:?set ${name} first}"`),
+      `export ${names.join(' ')}`,
+      'dir=$(mktemp -d)',
+      `trap 'rm -rf "$dir"' EXIT`,
+    ]);
+    expect(lines.at(-2)).toBe(')');
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
@@ -492,7 +497,9 @@ describe('the Litestream example', () => {
 });
 
 type ComposeImages = { services: Record<string, { image?: string }> };
-type ComposeEnvironments = { services: Record<string, { environment?: string[] } | undefined> };
+type ComposeLitestream = {
+  services: Record<string, { image?: string; environment?: string[] } | undefined>;
+};
 type ServiceStep = {
   id?: string;
   uses?: string;
@@ -573,9 +580,12 @@ function drillBlock(): string {
 }
 
 function drillRestoreWords(): string[] {
-  const commands = drillBlock().replace(/\\\n/g, ' ').split('\n');
+  const commands = drillBlock()
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((line) => line.trim());
   const restore = commands.find((line) => /^docker run .* restore /.test(line)) ?? '';
-  return restore.trim().split(/\s+/);
+  return restore.split(/\s+/);
 }
 
 function drillRestoreImage(): string | undefined {
