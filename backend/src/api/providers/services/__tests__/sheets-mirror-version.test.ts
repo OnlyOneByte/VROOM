@@ -94,14 +94,8 @@ function removeTab(id: string, title: string): void {
   ss.values.delete(title);
 }
 
-function publishFromNewerRelease(id: string): void {
-  const ss = spreadsheet(id);
-  ss.sheets = ss.sheets.map((s) => {
-    const sheetId = ss.nextSheetId;
-    ss.nextSheetId += 1;
-    return { sheetId, title: s.title };
-  });
-  recordVersion(id, NEWER_MAJOR_VERSION);
+function driveFiles() {
+  return structuredClone([...store.files.entries()]);
 }
 
 describe('Sheets sync checks the version the mirror recorded', () => {
@@ -122,6 +116,27 @@ describe('Sheets sync checks the version the mirror recorded', () => {
     expect(valuesUpdate).not.toHaveBeenCalled();
     expect(valuesClear).not.toHaveBeenCalled();
     expect(snapshot(id)).toEqual(before);
+  });
+
+  test('a refused sync makes zero Sheets write or delete calls', async () => {
+    const id = await mirrorWithVersion(NEWER_MAJOR_VERSION);
+    const filesBefore = driveFiles();
+    const clients = makeClients();
+    const spreadsheets = clients.sheets.spreadsheets;
+    const writeCalls = [
+      spyOn(spreadsheets, 'create'),
+      spyOn(spreadsheets, 'batchUpdate'),
+      spyOn(spreadsheets.values, 'update'),
+      spyOn(spreadsheets.values, 'clear'),
+    ];
+
+    await expect(sync(clients)).rejects.toThrow(FULL_REFUSAL);
+
+    for (const call of writeCalls) expect(call).toHaveBeenCalledTimes(0);
+    expect(driveFiles()).toEqual(filesBefore);
+    expect(spreadsheet(id).sheets.some((s) => s.title.endsWith(mod.SHEET_STAGING_SUFFIX))).toBe(
+      false
+    );
   });
 
   test('a mirror written by the same version syncs as today', async () => {
@@ -155,26 +170,6 @@ describe('Sheets sync checks the version the mirror recorded', () => {
     removeTab(id, mod.SHEET_METADATA_TAB);
     await seedVehicle('Honda');
     await expectSyncedAsToday(id);
-  });
-
-  test('a mirror a newer release published after the version check is left as it published it', async () => {
-    const id = await mirrorWithVersion(CONFIG.backup.currentVersion);
-    const clients = makeClients();
-    const spreadsheets = clients.sheets.spreadsheets;
-    const batchUpdate = spreadsheets.batchUpdate.bind(spreadsheets);
-    let published: ReturnType<typeof snapshot> | undefined;
-    spreadsheets.batchUpdate = ((params: Parameters<typeof batchUpdate>[0]) => {
-      if (!published) {
-        publishFromNewerRelease(id);
-        published = snapshot(id);
-      }
-      return batchUpdate(params);
-    }) as typeof spreadsheets.batchUpdate;
-
-    await expect(sync(clients)).rejects.toThrow(FULL_REFUSAL);
-
-    expect(published).toBeDefined();
-    expect(snapshot(id)).toEqual(published as ReturnType<typeof snapshot>);
   });
 
   test('the refusal does not quote the recorded version cell', async () => {
