@@ -288,6 +288,13 @@
       "when": 1798551878473,
       "tag": "0040_deletion_storage_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798651186012,
+      "tag": "0041_insurance_plain_days",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ import { getTableColumns, getTableName } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
 import type { z } from 'zod';
 import { CONFIG, getBackupTableKeys, TABLE_SCHEMA_MAP } from '../../config';
+import { UNRELEASED_COLUMNS } from '../../db/schema';
 import { CHARGER_TYPES } from '../../db/types';
 import type { ParsedBackupData, StorageConfig } from '../../types';
 import { logger } from '../../utils/logger';
@@ -118,7 +119,7 @@ function isEpochSecondsColumn(col: Column): boolean {
   return col.columnType === 'PgCustomColumn' && col.getSQLType() === 'bigint';
 }
 
-const COLUMNS_OUTSIDE_THE_FORMAT: Readonly<Record<string, readonly string[]>> = {};
+const COLUMNS_OUTSIDE_THE_FORMAT: Readonly<Record<string, readonly string[]>> = UNRELEASED_COLUMNS;
 
 function outsideTheFormat(table: Table): readonly string[] {
   return COLUMNS_OUTSIDE_THE_FORMAT[getTableName(table)] ?? [];

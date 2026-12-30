@@ -246,10 +246,15 @@ export const insuranceTerms = sqliteTable(
     coverageNotes: text('coverage_notes'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+    startDay: text('start_day'),
+    endDay: text('end_day'),
+    cancelledDay: text('cancelled_day'),
+    firstDueDay: text('first_due_day'),
   },
   (table) => [
     index('it_policy_id_idx').on(table.policyId),
     index('it_policy_end_date_idx').on(table.policyId, table.endDate),
+    index('it_policy_end_day_idx').on(table.policyId, table.endDay),
   ]
 );
 
@@ -267,6 +272,8 @@ export const insuranceTermVehicles = sqliteTable(
     addedOn: integer('added_on', { mode: 'timestamp' }),
     removedOn: integer('removed_on', { mode: 'timestamp' }),
     lienholder: text('lienholder'),
+    addedDay: text('added_day'),
+    removedDay: text('removed_day'),
   },
   (table) => [
     primaryKey({ columns: [table.termId, table.vehicleId] }),

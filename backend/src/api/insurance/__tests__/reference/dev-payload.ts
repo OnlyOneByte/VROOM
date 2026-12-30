@@ -1,3 +1,4 @@
+import { withoutUnreleasedColumns } from '../../../../db/schema';
 import { insuranceTermToApi, splitConfigToApi } from '../../../../utils/money';
 import type { FullPolicy, FullTerm, InsuranceCoverage, InsuranceTermVehicle } from './dev-read';
 import { splitFromRows } from './dev-term-split';
@@ -39,7 +40,7 @@ function ownerTermToApi(term: FullTerm, scale: number) {
   const { vehicles, coverages, discounts, premiumRows, ...row } = term;
   const split = splitFromRows(premiumRows);
   return {
-    ...insuranceTermToApi(row, scale),
+    ...insuranceTermToApi(withoutUnreleasedColumns('insurance_terms', row), scale),
     premiumSplit: split ? splitConfigToApi(split, scale) : null,
     premiumShares: sharesOf(premiumRows, scale),
     vehicles: vehicles.map((car) => carToApi(car, scale, true)),
