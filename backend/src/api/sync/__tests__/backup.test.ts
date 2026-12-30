@@ -33,6 +33,7 @@ const COLUMN_NAME_DEFAULTS: Record<string, string> = {
   unitPreferences: JSON.stringify(DEFAULT_UNIT_PREFERENCES),
   driverId: '',
   paidByDriverId: '',
+  mimeType: 'image/jpeg',
 };
 
 function buildMinimalStringRow(
