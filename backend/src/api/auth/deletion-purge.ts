@@ -161,7 +161,10 @@ function linkedCarOf(tx: AppHandle, userId: string): SQL | undefined {
   return and(eq(vehicles.userId, userId), or(exists(anyShare), exists(openTransfer)));
 }
 
-function acceptedUnlessClearlyBeforeGraceStart(tx: AppHandle, userId: string): SQL | undefined {
+// decided_at is stamped at plan time; the margin exceeds any request's duration, so an unknown order refuses.
+const ACCEPT_CLOCK_MARGIN = 24 * 60 * 60;
+
+function acceptedNearOrAfterGraceStart(tx: AppHandle, userId: string): SQL | undefined {
   const graceStart = tx
     .select({ at: users.deletionRequestedAt })
     .from(users)
@@ -177,7 +180,7 @@ function acceptedUnlessClearlyBeforeGraceStart(tx: AppHandle, userId: string): S
         or(
           isNull(vehicleTransfers.decidedAt),
           sql`(${graceStart}) is null`,
-          sql`${vehicleTransfers.decidedAt} >= (${graceStart})`
+          sql`${vehicleTransfers.decidedAt} >= (${graceStart}) - ${ACCEPT_CLOCK_MARGIN}`
         )
       )
     );
@@ -188,7 +191,7 @@ export async function hasLinkedCar(tx: AppHandle, userId: string): Promise<boole
   const linked = await tx
     .select({ id: vehicles.id })
     .from(vehicles)
-    .where(or(linkedCarOf(tx, userId), acceptedUnlessClearlyBeforeGraceStart(tx, userId)))
+    .where(or(linkedCarOf(tx, userId), acceptedNearOrAfterGraceStart(tx, userId)))
     .limit(1);
   return linked.length > 0;
 }

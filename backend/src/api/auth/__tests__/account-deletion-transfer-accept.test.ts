@@ -19,7 +19,8 @@ import { scheduleDeletionByAdmin } from '../admin-deletion';
 import { clearDeletion, scheduleDeletion } from '../deletion';
 import { purgeAccount, purgeDueDeletions } from '../deletion-purge';
 
-const WEEK_SECONDS = 7 * 24 * 60 * 60;
+const HOUR_SECONDS = 60 * 60;
+const WEEK_SECONDS = 7 * 24 * HOUR_SECONDS;
 
 let ctx: TestApp;
 let car: string;
@@ -273,11 +274,31 @@ describe('the purge and a car handed to the leaver', () => {
     expect(await auditsAbout(member.id)).toEqual(['account.deleted']);
   });
 
-  test('a car accepted before grace start is purged with the account as before', async () => {
-    const { decided } = await handedOver();
-    await graceFrom(member.id, decided + 1);
+  test.each([
+    ['1 minute', 60],
+    ['23 hours', 23 * HOUR_SECONDS],
+  ])(
+    'a legacy-shaped row whose plan time is %s before grace start is kept: the purge refuses as shared',
+    async (_label, beforeGrace) => {
+      const { decided } = await handedOver();
+      const requested = decided + beforeGrace;
+      await graceFrom(member.id, requested);
+      const auditsBefore = await auditsAbout(member.id);
 
-    expect(await purgeAccount(member.id, new Date((decided + 1 + WEEK_SECONDS) * 1000))).toBe(
+      expect(await purgeAccount(member.id, new Date((requested + WEEK_SECONDS) * 1000))).toBe(
+        'shared'
+      );
+      expect(await ownerOf(car)).toBe(member.id);
+      expect(await auditsAbout(member.id)).toEqual(auditsBefore);
+    }
+  );
+
+  test('a car accepted 25 hours before grace start is purged with the account as before', async () => {
+    const { decided } = await handedOver();
+    const requested = decided + 25 * HOUR_SECONDS;
+    await graceFrom(member.id, requested);
+
+    expect(await purgeAccount(member.id, new Date((requested + WEEK_SECONDS) * 1000))).toBe(
       'purged'
     );
     expect(await ownerOf(car)).toBeUndefined();
