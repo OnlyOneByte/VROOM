@@ -479,14 +479,28 @@ describe('the Litestream example', () => {
     const lines = drillBlock()
       .split('\n')
       .map((line) => line.trim());
-    expect(lines.slice(2, 10)).toEqual([
+    expect(lines.slice(2, 9)).toEqual([
       '(',
       ...names.map((name) => `: "\${${name}:?set ${name} first}"`),
       `export ${names.join(' ')}`,
       'dir=$(mktemp -d)',
-      `trap 'rm -rf "$dir"' EXIT`,
     ]);
     expect(lines.at(-2)).toBe(')');
+  });
+
+  test('the restore drill removes its recorded backend container before its directory', () => {
+    const block = drillBlock();
+    expect(block).toMatch(/^ {2}cid=\$\(docker run -d /m);
+    expect(block).not.toContain('docker stop');
+
+    const cleanup = block.slice(
+      block.indexOf('drill_cleanup() {'),
+      block.indexOf('trap drill_cleanup EXIT')
+    );
+    const removeContainer = cleanup.indexOf('docker rm -f "$cid"');
+    expect(removeContainer).toBeGreaterThan(-1);
+    expect(cleanup.indexOf('rm -rf "$dir"')).toBeGreaterThan(removeContainer);
+    expect(cleanup).toContain('$dir was left in place');
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
