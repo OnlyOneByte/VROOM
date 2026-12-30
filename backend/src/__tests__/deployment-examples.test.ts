@@ -455,12 +455,38 @@ describe('the Litestream example', () => {
   });
 
   test('the restore drill runs both containers as the host user and gives the drill backend no .env', () => {
-    const drill = repoFile('docs/deployment.md').split('### Restore drill')[1].split('```')[1];
-    const runs = drill.split('docker run').slice(1);
+    const runs = drillBlock().split('docker run').slice(1);
     expect(runs).toHaveLength(2);
     for (const run of runs) expect(run).toContain('--user "$(id -u):$(id -g)"');
     expect(runs[1]).not.toContain('--env-file');
     expect(runs[1]).toContain('-p 127.0.0.1:');
+  });
+
+  test('restore drill passes only the backup settings', () => {
+    const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeLitestream).services.litestream;
+    const names = (addOn?.environment ?? []).map((entry) => entry.split('=')[0]);
+    expect(names).toHaveLength(4);
+
+    expect(drillRestoreWords().join(' ')).toBe(
+      [
+        'docker run --rm --user "$(id -u):$(id -g)"',
+        '-v "$PWD/litestream.yml:/etc/litestream.yml:ro" -v "$dir:/out"',
+        ...names.map((name) => `-e ${name}`),
+        `${addOn?.image} restore -o /out/vroom.db /data/vroom.db &&`,
+      ].join(' ')
+    );
+
+    const lines = drillBlock()
+      .split('\n')
+      .map((line) => line.trim());
+    expect(lines.slice(2, 10)).toEqual([
+      '(',
+      ...names.map((name) => `: "\${${name}:?set ${name} first}"`),
+      `export ${names.join(' ')}`,
+      'dir=$(mktemp -d)',
+      `trap 'rm -rf "$dir"' EXIT`,
+    ]);
+    expect(lines.at(-2)).toBe(')');
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
@@ -471,6 +497,9 @@ describe('the Litestream example', () => {
 });
 
 type ComposeImages = { services: Record<string, { image?: string }> };
+type ComposeLitestream = {
+  services: Record<string, { image?: string; environment?: string[] } | undefined>;
+};
 type ServiceStep = {
   id?: string;
   uses?: string;
@@ -546,11 +575,21 @@ function ciPostgresServiceImages(): Record<string, unknown> {
   return images;
 }
 
-function drillRestoreImage(): string | undefined {
-  const drill = repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
-  const commands = drill.replace(/\\\n/g, ' ').split('\n');
+function drillBlock(): string {
+  return repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
+}
+
+function drillRestoreWords(): string[] {
+  const commands = drillBlock()
+    .replace(/\\\n/g, ' ')
+    .split('\n')
+    .map((line) => line.trim());
   const restore = commands.find((line) => /^docker run .* restore /.test(line)) ?? '';
-  const words = restore.split(/\s+/);
+  return restore.split(/\s+/);
+}
+
+function drillRestoreImage(): string | undefined {
+  const words = drillRestoreWords();
   return words[words.indexOf('restore') - 1];
 }
 
