@@ -9,6 +9,7 @@ import {
   type Table,
 } from 'drizzle-orm';
 import type { AppHandle } from '../handle';
+import { releasedColumns } from '../unreleased-columns';
 import { ACTIVE_DIALECT } from './active';
 import { DATABASES, type DbErrorKind, type DialectName } from './registry';
 import type { DialectSql } from './sql';
@@ -96,7 +97,7 @@ export function insertSelectFields(
   data: Record<string, unknown>
 ): Record<string, SQL> {
   const fields: Record<string, SQL> = {};
-  for (const [key, column] of Object.entries(getTableColumns(table))) {
+  for (const [key, column] of Object.entries(releasedColumns(table))) {
     const value = data[key] === undefined ? columnDefault(column) : data[key];
     if (value === NO_DEFAULT) fields[key] = typed(sql`null`, column);
     else if (is(value, SQL)) fields[key] = value;
@@ -106,7 +107,7 @@ export function insertSelectFields(
 }
 
 export function insertSelect(table: Table, data: Record<string, unknown>, from: SQL): SQL {
-  const columns = Object.values(getTableColumns(table)).map((column) =>
+  const columns = Object.values(releasedColumns(table)).map((column) =>
     sql.identifier(column.name)
   );
   const values = Object.values(insertSelectFields(table, data));

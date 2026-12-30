@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { ACTIVE_DIALECT } from './dialect/active';
 import * as pg from './pg/schema';
 import * as sqlite from './sqlite/schema';
+import { keepUnreleasedColumnsOutOfInserts } from './unreleased-columns';
 
 const onPostgres = ACTIVE_DIALECT === 'pg';
 
@@ -126,3 +127,18 @@ export const serverInvites = active(sqlite.serverInvites, pg.serverInvites);
 
 export const insuranceTermVehicleSelectionOrder = insuranceTermVehicles.position;
 export const nextInsuranceTermVehiclePosition = sql<number>`(SELECT COALESCE(MAX(${insuranceTermVehicles.position}), 0) + 1 FROM ${insuranceTermVehicles})`;
+
+export {
+  releasedColumns,
+  UNRELEASED_COLUMNS,
+  withoutUnreleasedColumns,
+} from './unreleased-columns';
+
+for (const table of [
+  sqlite.insuranceTerms,
+  sqlite.insuranceTermVehicles,
+  pg.insuranceTerms,
+  pg.insuranceTermVehicles,
+]) {
+  keepUnreleasedColumnsOutOfInserts(table);
+}

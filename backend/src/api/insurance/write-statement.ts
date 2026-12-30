@@ -19,6 +19,7 @@ import {
   type PhotoRef,
   photoRefs,
   photos,
+  releasedColumns,
   type UserProvider,
   userPreferences,
   userProviders,
@@ -169,7 +170,7 @@ export function assignments(table: Table, set: Values): SQL {
 
 function columnNames(table: Table): SQL {
   return sql.join(
-    Object.values(getTableColumns(table)).map((column) => sql.identifier(column.name)),
+    Object.values(releasedColumns(table)).map((column) => sql.identifier(column.name)),
     sql`, `
   );
 }

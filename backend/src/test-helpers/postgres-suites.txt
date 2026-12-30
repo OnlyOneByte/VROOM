@@ -456,6 +456,7 @@ src/api/sync/__tests__/sync-status-provider-attention.test.ts
 src/api/sync/__tests__/theme-preference-roundtrip.test.ts
 src/api/sync/__tests__/trips-roundtrip.test.ts
 src/api/sync/__tests__/unified-restore.test.ts
+src/api/sync/__tests__/unreleased-columns.test.ts
 src/api/sync/__tests__/vehicle-archive-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-kind-roundtrip.test.ts
 src/api/sync/__tests__/vehicle-shares-roundtrip.test.ts

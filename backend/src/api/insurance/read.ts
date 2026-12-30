@@ -1,4 +1,4 @@
-import { type Column, getTableColumns, getTableName, type SQL, sql, type Table } from 'drizzle-orm';
+import { type Column, getTableName, type SQL, sql, type Table } from 'drizzle-orm';
 import { insertionOrder, typed } from '../../db/dialect';
 import type { InsuranceClaim, InsurancePolicy, InsuranceTerm } from '../../db/schema';
 import {
@@ -11,6 +11,7 @@ import {
   insuranceTerms,
   insuranceTermVehicles,
   photoRefs,
+  releasedColumns,
   userPreferences,
   userProviders,
 } from '../../db/schema';
@@ -51,7 +52,7 @@ export type PolicyScope =
   | { vehicleId: string; userId: string };
 
 type Cells = [string, Column][];
-const tableCells = (table: Table): Cells => Object.entries(getTableColumns(table));
+const tableCells = (table: Table): Cells => Object.entries(releasedColumns(table));
 const PREMIUM_CELLS: Cells = [
   ['sourceId', expenses.sourceId],
   ['vehicleId', expenses.vehicleId],
