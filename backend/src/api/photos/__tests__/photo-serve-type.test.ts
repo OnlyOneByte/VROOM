@@ -46,8 +46,8 @@ async function serveAsViewer(path: string, headers: Record<string, string> = {})
 }
 
 describe('photo serve content type', () => {
-  for (const stored of ['text/html', 'text/javascript', 'image/svg+xml']) {
-    test(`a stored ${stored} row is served to a share viewer as an attachment`, async () => {
+  for (const [index, stored] of ['text/html', 'text/javascript', 'image/svg+xml'].entries()) {
+    test(`a stored row of an unsupported type is served to a share viewer as an attachment (fixture ${index + 1})`, async () => {
       await storeType(stored);
       for (const path of thumbnailPaths()) {
         const res = await serveAsViewer(path);
@@ -60,7 +60,7 @@ describe('photo serve content type', () => {
     });
   }
 
-  test('a revalidation of a non-allowed row repeats the attachment headers', async () => {
+  test('a revalidation of an unsupported row repeats the attachment headers', async () => {
     await storeType('text/html');
     for (const path of thumbnailPaths()) {
       const first = await serveAsViewer(path);

@@ -9,6 +9,7 @@ let ctx: TestApp;
 beforeEach(async () => {
   ctx = await createTestApp();
   await seedCar(ctx, 'veh-1');
+  await seedCar(ctx, 'veh-archived');
 }, SETUP_TIMEOUT_MS);
 afterEach(() => ctx.close());
 
@@ -25,9 +26,22 @@ async function photoIds(): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-async function vehicleCount(): Promise<number> {
-  const row = (await ctx.sql.get('SELECT COUNT(*) AS n FROM vehicles')) as { n: number | string };
-  return Number(row.n);
+const LIVE_VEHICLES = [
+  { id: 'veh-1', model: 'Corolla' },
+  { id: 'veh-live', model: 'Camry' },
+];
+
+async function moveLiveVehiclesPastArchive(): Promise<void> {
+  await ctx.sql.run("DELETE FROM vehicles WHERE id = 'veh-archived'");
+  await ctx.sql.run("UPDATE vehicles SET model = 'Corolla' WHERE id = 'veh-1'");
+  await seedCar(ctx, 'veh-live');
+}
+
+async function vehicleRows(): Promise<{ id: string; model: string }[]> {
+  return (await ctx.sql.all('SELECT id, model FROM vehicles ORDER BY id')) as {
+    id: string;
+    model: string;
+  }[];
 }
 
 async function exportZip(): Promise<Buffer> {
@@ -46,12 +60,13 @@ async function refusal(zip: Buffer, mode: 'replace' | 'merge'): Promise<Validati
 }
 
 describe('restore checks the type of each photo row', () => {
-  for (const mimeType of ['text/html', 'text/javascript']) {
-    test(`a merge restore with a ${mimeType} photo row is refused and writes nothing`, async () => {
+  for (const [index, mimeType] of ['text/html', 'text/javascript'].entries()) {
+    test(`a merge restore with an unsupported photo row is refused and writes nothing (fixture ${index + 1})`, async () => {
       await seedPhoto('p-kept', 'image/jpeg');
       await seedPhoto('p-other', mimeType);
       const zip = await exportZip();
       await ctx.sql.run("DELETE FROM photos WHERE id = 'p-other'");
+      await moveLiveVehiclesPastArchive();
 
       const error = await refusal(zip, 'merge');
 
@@ -62,28 +77,30 @@ describe('restore checks the type of each photo row', () => {
         `photos[p-other]: mimeType "${mimeType}" is not an allowed photo type`
       );
       expect(await photoIds()).toEqual(['p-kept']);
-      expect(await vehicleCount()).toBe(1);
+      expect(await vehicleRows()).toEqual(LIVE_VEHICLES);
     });
 
-    test(`a replace restore with a ${mimeType} photo row is refused and keeps the current data`, async () => {
+    test(`a replace restore with an unsupported photo row is refused and keeps the current data (fixture ${index + 1})`, async () => {
       await seedPhoto('p-other', mimeType);
       const zip = await exportZip();
       await ctx.sql.run("DELETE FROM photos WHERE id = 'p-other'");
       await seedPhoto('p-current', 'image/png');
+      await moveLiveVehiclesPastArchive();
 
       const error = await refusal(zip, 'replace');
 
       expect((error.details as string[])[0]).toBe(BACKUP_CHECK_REASONS.zip.rows);
       expect(await photoIds()).toEqual(['p-current']);
-      expect(await vehicleCount()).toBe(1);
+      expect(await vehicleRows()).toEqual(LIVE_VEHICLES);
     });
   }
 
-  test('a Sheets restore with a text/html photo row is refused and writes nothing', async () => {
+  test('a Sheets restore with an unsupported photo row is refused and writes nothing', async () => {
     await seedPhoto('p-other', 'text/html');
     const { backupService } = await import('../backup');
     const sheet = await backupService.parseZipBackup(await exportZip());
     await ctx.sql.run("DELETE FROM photos WHERE id = 'p-other'");
+    await moveLiveVehiclesPastArchive();
     await ctx.sql.run(
       `INSERT INTO user_providers (id, user_id, domain, provider_type, display_name, credentials, status)
        VALUES ('prov-sheets', ?, 'storage', 'google-drive', 'Drive', 'x', 'active')`,
@@ -116,6 +133,7 @@ describe('restore checks the type of each photo row', () => {
         'photos[p-other]: mimeType "text/html" is not an allowed photo type'
       );
       expect(await photoIds()).toEqual([]);
+      expect(await vehicleRows()).toEqual(LIVE_VEHICLES);
     } finally {
       spy.mockRestore();
     }
