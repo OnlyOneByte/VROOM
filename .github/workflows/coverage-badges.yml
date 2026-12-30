@@ -12,16 +12,20 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   coverage:
     name: Generate Coverage Badges
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -110,12 +114,39 @@ jobs:
           echo "Frontend: ${FE_PCT}% (${FE_COLOR})"
           echo "Backend: ${BE_PCT}% (${BE_COLOR})"
 
+      - name: Upload badge files
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-badges
+          path: |
+            .badges/frontend-coverage.json
+            .badges/backend-coverage.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish Coverage Badges
+    needs: coverage
+    runs-on: ubuntu-latest
+    # The only job holding a write token, so it installs and runs no dependency code.
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download badge files
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-badges
+          path: ${{ runner.temp }}/badges
+
       - name: Deploy badges to coverage-badges branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          cp -r .badges /tmp/badges
 
           # Switch to orphan branch. Nothing here reads the remote branch — the badge files are
           # rebuilt from scratch and force-pushed — so there is no fetch whose failure to excuse.
@@ -124,7 +155,7 @@ jobs:
           # Clean and add only badge files. `--ignore-unmatch` tolerates exactly the expected
           # miss (an already-empty tree) instead of `|| true` swallowing every other git error.
           git rm -r -f --ignore-unmatch .
-          cp -r /tmp/badges/* .
+          cp "$RUNNER_TEMP/badges/frontend-coverage.json" "$RUNNER_TEMP/badges/backend-coverage.json" .
           git add frontend-coverage.json backend-coverage.json
 
           git commit -m "Update coverage badges [skip ci]"
