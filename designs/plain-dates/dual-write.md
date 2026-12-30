@@ -6,7 +6,7 @@ days for rows written before N or by an N−1 server. Nothing reads the day colu
 5.0.0, the read switch, the Sheets layout, the contract and other date fields are later tickets.
 
 D1 and D3–D6 of the wave-A HLD (`designs/plain-dates/hld.md`, PR #3502) stand as approved. This
-page doesn't reopen them, and every rule it needs is written out here. The decisions below are new.
+page doesn't reopen them. The decisions below are new.
 
 | Legacy column (integer seconds; `bigint` on Postgres) | Day column (vr-A2) | Provenance column (new here) |
 |---|---|---|
@@ -24,9 +24,9 @@ from (b), on both engines (`drizzle/` and `drizzle-pg/`). `drizzle/0042_audit_ev
 
 ## The pair rule and the zone rule
 
-A day and its `_from` make up a **pair**, and a pair is always written as one unit:
-`day = calendarDayIn(instant, zone)` (`utils/time-zone.ts:53`) and `from = instant`, or both NULL
-when the instant is NULL. A pair is **valid** when it matches the row's current legacy instant:
+A day and its `_from` make up a **pair**, and a pair is always written as one unit: a day and
+`from = instant`, or both NULL when the instant is NULL. A pair is **valid** when it matches the
+row's current legacy instant:
 
 ```sql
 valid(x) := x_day_from IS NOT DISTINCT FROM x AND (x_day IS NULL) = (x IS NULL)
@@ -37,28 +37,36 @@ ships 3.54.1. The check never compares day values. All writers below keep one in
 **`x_day_from` is either NULL or equal to `x`**. A `from` that holds some other instant never
 reaches disk.
 
-**Zone precedence.** This is a decision made on this page. The HLD file isn't in this checkout,
-so this page doesn't claim the HLD set the rule. The rule copies the one reminders already ship
-(`docs/architecture.md:298-311`):
+**Where a day comes from.** N writes take the day from the request, and D3 applies only to
+backfilled legacy rows.
 
-1. An N request that carries a zone: the body's `timeZone`.
-2. An N request with no zone: `UTC`. A bare `YYYY-MM-DD` input is parsed as UTC midnight
-   (`dateInput`, `utils/validation.ts:70`), so UTC gives back the day the client typed. Reminders
-   store `UTC` in the same case.
-3. A write that has no request zone in hand (the backfill, structured sync without a valid start
-   pair, restore, seed): the policy owner's stored `users.time_zone`, taken from
-   `insurance_policies.user_id` (for a car link, through its term's policy). That's the zone the
-   reminder scheduler already runs each account in. When the zone is NULL or fails
-   `isValidTimeZone` (`utils/time-zone.ts:1`), `UTC` is used.
+- **An N request:** `calendarDayIn(instant, dayZone)` (`utils/time-zone.ts:53`), where `dayZone`
+  is the body's `timeZone`, or `UTC` when the body has none. A zone-less body's bare `YYYY-MM-DD`
+  is parsed as UTC midnight (`dateInput`, `utils/validation.ts:70`), so its UTC day is the day the
+  client sent. That day is authoritative: nothing re-derives it while its instant stands.
+- **A legacy row** (written before N or by an N−1 server, so its pair is invalid), and only such
+  a row: the day D3 gives. That covers the boot backfill in (c), the `first_due` fallback when the
+  term's start pair is invalid, and restored archive rows, which carry no day.
+  `backfillDay(instant, ownerTimeZone)` in `insurance/term-days.ts` is D3's one implementation,
+  and all three call it. `ownerTimeZone` is the policy owner's `users.time_zone`
+  (`db/sqlite/schema.ts:46`, the only per-account zone the schema holds), reached through
+  `insurance_policies.user_id` (for a car link, through its term's policy). If D3 doesn't use a
+  zone, the function ignores it, and the zone lock and guard in (c) cost one share lock per owner.
 
-`ruleZone(ownerTimeZone)` in `insurance/term-days.ts` implements step 3, and every caller below
-uses that one function.
+**D3, the approved backfill zone rule.** D3 is set, with its ambiguous-hour rule, in the wave-A
+HLD (`designs/plain-dates/hld.md`, PR #3502). This page cites D3 rather than restating it, so the
+HLD stays its one source and the two texts can't drift apart. This slice relies on one property
+only: `backfillDay` is a pure function of the instant and, at most, the owner's stored zone. If D3
+names any other stored input, (c) locks and guards it the same way as the zone. The build ticket
+copies D3's worked cases, ambiguous hour included, into `D3_CASES` in (f) as literals, so the
+tests check D3's own days and never recompute them.
 
 ## (a) Write paths and the zone each one uses
 
 Helpers live in `backend/src/api/insurance/term-days.ts`. `datePair(instant, zone)` returns
 `{ day, from }`. `withDayPairs(values, zone)` adds a pair for each of the six keys that a values
-object holds, including keys set to `null`. Every path sends its values through one of these, so
+object holds, including keys set to `null`. `withBackfillPairs(values, ownerTimeZone)` does the
+same with `backfillDay` for the legacy rows of row 9. Every path sends its values through one of these, so
 a legacy key is never written without its pair in the same `SET` or `VALUES`.
 
 | # | Path (engine) | File:line | Legacy columns | How N also writes the pair, and its zone |
@@ -71,16 +79,17 @@ a legacy key is never written without its pair in the same `SET` or `VALUES`.
 | 6 | Create, add, update term (Postgres one-statement) | `insurance/fast-routes.ts:79-130` → `insurance/write-plan.ts:72` (`NEW_TERM_DEFAULTS`: cancelled, first_due NULL), `:84` (`newTermValues`), `:267` (`termSetFields`) → `insurance/write-statement.ts:271` (`termCtes`) | start, end, cancelled, first_due | `withDayPairs(…, dayZone)` inside `newTermValues` and `termSetFields`. The defaults get NULL pairs. The planned term state carries the pairs, so row 8 sees them |
 | 7 | Structured sync (SQLite; fallback) after create, add, update **and delete** | `insurance/structured-sync.ts:91`, `:247` (`termValues`). Callers: `routes.ts:262`, `:399`, `:454`, and `:503` (`syncStructuredInsurance(remaining)` on the surviving terms after a delete) | first_due | see "first_due" below |
 | 8 | Structured sync (Postgres one-statement) | `insurance/write-model.ts:200-211` (`applySync` → `termValues` → `setTerm`). Callers: `write-plan.ts:186`, `:233`, `:379`, and `:391-406` (`planDeleteTerm`, the surviving terms) | first_due | same `termValues` as row 7 |
-| 9 | Restore, merge and replace, ZIP and Sheets (both) | `sync/restore.ts:870`, `:881`; rows from `sync/insurance-upgrade.ts:128` and `sync/restore.ts:498` | all six | `withDayPairs` with `ruleZone(restoring account's zone)`. An incoming day or `_from` is never trusted, and the backup format is unchanged |
-| 10 | Dev seed | `scripts/seed.ts:302`, `:304` | start, end | `withDayPairs` with `UTC` |
+| 9 | Restore, merge and replace, ZIP and Sheets (both) | `sync/restore.ts:870`, `:881`; rows from `sync/insurance-upgrade.ts:128` and `sync/restore.ts:498` | all six | `withBackfillPairs(values, ownerTimeZone)`, which calls `backfillDay` (D3) for each key held: an archive row is a legacy row with no request day. An incoming day or `_from` is never trusted, and the backup format is unchanged |
+| 10 | Dev seed | `scripts/seed.ts:302`, `:304` | start, end | `withDayPairs` with `UTC`, as a zone-less N request |
 
 **first_due (rows 7 and 8, including the zone-less delete).** `termValues` sets
 `first_due_date = start_date`, and it now also returns the `first_due` pair:
 
 - When the term's start pair is valid, the start pair is copied as it is. The day stays in the
   zone that wrote the start, whichever request did.
-- When it isn't, for example a term an N−1 server inserted, `datePair(start_date,
-  ruleZone(ownerTimeZone))` is used. Sync never returns a NULL pair for a non-NULL instant.
+- When it isn't, the term is a legacy row (for example one an N−1 server inserted), so D3
+  applies: `{ day: backfillDay(start_date, ownerTimeZone), from: start_date }`. Sync never
+  returns a NULL pair for a non-NULL instant.
 
 `changed()` (`structured-sync.ts`, `write-model.ts`) also compares `first_due_day` and
 `first_due_day_from`, so sync repairs an invalid `first_due` pair even when the instant hasn't
@@ -111,8 +120,8 @@ request can still carry `startDate` and `endDate`, resent with the same instants
 (`repository.ts:603-604`) and `termSetFields` then write `start_date` and `end_date`, so their
 pairs need a zone even though pricing has none.
 
-Each route therefore resolves `dayZone` = the request's `timeZone`, else `UTC` (precedence 1–2)
-once, and passes it on its own path: as a new `dayZone` argument to `create`, `addTerm` and
+Each route therefore resolves `dayZone` = the request's `timeZone`, else `UTC` ("An N request"
+above) once, and passes it on its own path: as a new `dayZone` argument to `create`, `addTerm` and
 `updateTerm`, and as `dayZone` on `CreateInput`, `AddTermInput` and `TermEditInput`. Pairs use
 only `dayZone`, so no pricing branch can move or drop a day.
 
@@ -163,60 +172,101 @@ run after N's migration.
 Code: `backend/src/db/plain-date-backfill.ts` exports `PLAIN_DATE_BACKFILL_VERSION = 1` and
 `plainDateBackfillSteps(chunkSize = 500)`. That's a generator that yields drizzle `sql` built only
 from `sql.identifier` names (rendered with `?` or `$n` for each dialect) and receives the rows each
-read returns. Two short drivers run it: `runPlainDateBackfillSync(db: bun:sqlite Database)` and
-`runPlainDateBackfill(all: (q: SQL) => Promise<Row[]>)`.
+statement returns. It yields chunk reads, which run outside a transaction, and owner steps: `begin`,
+the lock statements, the guarded `UPDATE`s and `commit`, which the driver runs as one transaction.
+Two short drivers run it: `runPlainDateBackfillSync(db: bun:sqlite Database)`, which opens it with
+`BEGIN IMMEDIATE`, and `runPlainDateBackfill(db: async drizzle session)`, which uses
+`db.transaction` at READ COMMITTED.
 
 | Table | Read (one chunk) | Cursor | Update key |
 |---|---|---|---|
-| `insurance_terms` | `t.id`, and for each column the instant and `from`, plus `p.user_id` and `u.time_zone` (join `insurance_policies` → `users`); `WHERE t.id > :cursor AND NOT (valid(start_date) AND valid(end_date) AND valid(cancelled_on) AND valid(first_due_date)) ORDER BY t.id LIMIT :n` | last `id` read | `id` |
-| `insurance_term_vehicles` | `tv.term_id`, `tv.vehicle_id`, the two instants and their `from`, plus the owner and zone (join `insurance_terms` → `insurance_policies` → `users`); `WHERE (tv.term_id, tv.vehicle_id) > (:t, :v) AND NOT (valid(added_on) AND valid(removed_on)) ORDER BY tv.term_id, tv.vehicle_id LIMIT :n` | last `(term_id, vehicle_id)` read | `(term_id, vehicle_id)`, the primary key |
+| `insurance_terms` | `t.id`, and for each column the instant and `from`, plus the owner `p.user_id` (join `insurance_policies`); `WHERE t.id > :cursor AND NOT (valid(start_date) AND valid(end_date) AND valid(cancelled_on) AND valid(first_due_date)) ORDER BY t.id LIMIT :n` | last `id` read | `id` |
+| `insurance_term_vehicles` | `tv.term_id`, `tv.vehicle_id`, the two instants and their `from`, plus the owner (join `insurance_terms` → `insurance_policies`); `WHERE (tv.term_id, tv.vehicle_id) > (:t, :v) AND NOT (valid(added_on) AND valid(removed_on)) ORDER BY tv.term_id, tv.vehicle_id LIMIT :n` | last `(term_id, vehicle_id)` read | `(term_id, vehicle_id)`, the primary key |
 
 The first chunk leaves out the cursor predicate. Keyset cursors over the primary key stay correct
 while rows are added or deleted mid-run, because there's no `OFFSET`, and both engines support the
-row-value comparison. A table is done when a chunk comes back empty. The zone is
-`ruleZone(u.time_zone)` (precedence 3). A NULL instant gives a NULL pair.
+row-value comparison. A table is done when a chunk comes back empty. The day is D3's:
+`backfillDay(instant, zone)`, with the zone read under the lock below. A NULL instant gives a NULL
+pair. Every row the backfill writes is a legacy row, so D3 is the only rule it applies.
 
-**Guarding against a change after the read.** Each row in the chunk gets one `UPDATE` of its own,
-outside any transaction:
+**Guarding against a change after the read.** The chunk's rows are grouped by owner, in owner id
+order, and each group is one short transaction:
 
 ```sql
+-- 1. Lock in the shared order, the owner's preferences row first (Postgres only: FOR SHARE)
+SELECT 1 FROM user_preferences WHERE user_id = :owner FOR SHARE;
+-- 2. Then the owner's users row, which holds the zone; this read is the zone used
+SELECT time_zone AS zone FROM users WHERE id = :owner FOR SHARE;
+-- 3. One UPDATE per row of the group, with days computed as backfillDay(:read_x, :zone)
 UPDATE insurance_terms SET
-  start_day      = CASE WHEN g_start THEN :day   ELSE start_day      END,
+  start_day      = CASE WHEN g_start THEN :start_day  ELSE start_day      END,
   start_day_from = CASE WHEN g_start THEN :read_start ELSE start_day_from END
   -- … one CASE pair for each column that was invalid when read
 WHERE id = :id AND (g_start OR …)
   AND EXISTS (SELECT 1 FROM insurance_policies p JOIN users u ON u.id = p.user_id
-              WHERE p.id = insurance_terms.policy_id AND p.user_id = :read_owner
-                AND u.time_zone IS NOT DISTINCT FROM :read_zone)
--- g_x := x IS NOT DISTINCT FROM :read_x AND x_day_from IS NOT DISTINCT FROM :read_from
+              WHERE p.id = insurance_terms.policy_id AND p.user_id = :owner
+                AND u.time_zone IS NOT DISTINCT FROM :zone)
+-- g_x := x IS NOT DISTINCT FROM :read_x AND x_day IS NULL AND x_day_from IS NULL
 -- insurance_term_vehicles: the EXISTS joins insurance_terms on term_id first
 ```
 
-The day written is a function of only two inputs, the instant and the owner's zone. The update
-commits only while both still hold their read values and `from` hasn't moved:
+On SQLite the two lock reads have no `FOR SHARE`. `BEGIN IMMEDIATE` takes the one write lock
+before them, so SQLite writes are already serialized. The `UPDATE` commits a pair only while
+three things hold: the legacy instant is still the one read, the owner's zone is still the one the
+day was computed with, and the day and `from` are still NULL.
 
-- **Legacy-only A → B → A between the read and the update, same owner and zone.** The trigger
-  leaves `from` NULL, so the guard passes, and the day written is `calendarDayIn(A, zone)`. A fresh
-  read would compute the same value, because the output doesn't depend on what happened in
-  between. That's correct, not stale.
-- **The same ABA while the owner switches zone** (for example through `reminders/routes.ts:331`
-  `rememberTimeZone`), or while the policy changes owner: the `EXISTS` fails, zero rows change,
-  and the pair stays invalid.
-- **An N dual write in between,** with any instant, including A again: it sets `from = instant`,
-  which isn't NULL. `g_x` fails, so N's pair is kept.
-- **Any other legacy change in between:** the instant differs, and `g_x` fails.
+**Lock order.** Preferences come first, as in every guarded path (`docs/architecture.md:208-222`,
+rank 2), so a currency change (`settings/repository.ts:253`, `no key update`) or a restore
+(`row-locks.ts:149`, `update`) either waits for the short owner transaction or makes it wait,
+before either side holds anything else. Insurance writes take the same row with `key share`
+(`insurance/write-statement.ts:493`), which doesn't conflict. The `users` row comes next, before any
+car or insurance row. Nothing that writes `users` holds an insurance row while it waits: the
+zone write (`reminders/repository.ts:391`) is one autocommit statement, the account purge locks
+the `users` row (`auth/deletion-purge.ts:137-147`) while it holds cars but no insurance row, and
+its cascade reaches the policies only at the `users` delete (`:327`), and the
+auth, signup and admin updates touch no insurance row. The term and car-link rows the `UPDATE`s
+lock come last, as rows under a car do. So the owner step adds no wait cycle. An owner with no
+preferences row locks none at step 1, and the `users` row still pins the zone.
 
-On Postgres under READ COMMITTED the target row is re-checked against its newest committed
-version. The `EXISTS` sees the zone as of the statement's start. A zone change that commits later
-counts as happening after the backfill, which matches the rule for every pair: a day is fixed when
-it is written, and no pair is re-derived because a zone changed. Rows that are skipped are counted
-and stay invalid, so they're never trusted. The cursor moves on regardless, so a run always ends,
-and the next boot picks the skipped rows up.
+**Why no wrong day can commit.** The day written is `backfillDay(A, Z)`, where `A` is the instant
+the guard just matched and `Z` the zone held under the lock. It is correct whenever the row, at
+the moment the `UPDATE` commits, still holds instant `A` with a NULL pair and its owner still has
+zone `Z`. That's exactly what a backfill run at that moment would compute.
 
-**Idempotency.** The output depends only on (instant, owner zone), and a run touches only invalid
-pairs. A second run finds no candidates and writes nothing. When two runs overlap (two Postgres
-instances booting together), they race only through the guards: both write the same value, or the
-second write matches zero rows. No "done" marker exists to fall out of step.
+- **SQLite.** Between `BEGIN IMMEDIATE` and `COMMIT` no other connection or process can write, and
+  that includes an N−1 server sharing the file during a cut-over. A change before `BEGIN`,
+  whether an ABA, a zone change or an N write, is already committed. The zone read sees it, and
+  the guard sees the row's current instant and pair. So the `UPDATE` writes the current day or
+  matches zero rows. A change after `BEGIN` waits for `COMMIT` (busy timeout), so it comes after
+  the backfill.
+- **Postgres: the zone changes while the `UPDATE` waits** (the interleaving: invalid A, owner UTC,
+  an N−1 transaction holding the term row lock with A → B → A, and a zone change to Auckland). The
+  zone change is an `UPDATE users`, which needs a lock that conflicts with the backfill's
+  `FOR SHARE`. If it committed before step 2, step 2 reads Auckland: under READ COMMITTED a
+  locking read waits for an in-flight update and returns the newest committed version. The
+  `UPDATE`'s snapshot, taken later, sees Auckland too, and the day is D3's for Auckland. If it
+  starts after step 2, it waits until the backfill commits. The order is then N−1's ABA, the
+  backfill with UTC, and only then the zone change. That's the serial outcome of a backfill run
+  just before the change, and no pair is re-derived because a zone changed later. In neither case
+  can the `EXISTS` see a zone the lock doesn't hold.
+- **Postgres: an instant changed A → B → A while the `UPDATE` waits** on N−1's term row lock.
+  When N−1 commits, Postgres re-checks the guard on the newest row version. The trigger left the
+  pair NULL at B, and it stayed NULL at A, so `g_x` holds. The zone is pinned, so the day is
+  `backfillDay(A, Z)`, the same as a backfill that starts after the ABA. If N−1 rolls back, the
+  row is unchanged and the same holds.
+- **An N dual write in between,** on either engine and with any instant, including A again: it
+  sets day and `from`, so `x_day IS NULL AND x_day_from IS NULL` fails and N's pair is kept.
+- **Any other legacy change in between:** the instant differs from `:read_x`, and `g_x` fails.
+  A change of the policy's owner makes `p.user_id = :owner` fail.
+
+Rows that are skipped are counted and stay invalid, so they're never trusted. The cursor moves on
+regardless, so a run always ends, and the next boot picks the skipped rows up.
+
+**Idempotency.** The output depends only on the instant and the owner's zone, and a run touches
+only invalid pairs. A second run finds no candidates and writes nothing. When two runs overlap (two
+Postgres instances booting together), their owner steps for one owner share the `FOR SHARE` locks
+and meet at the row lock. The second re-checks `x_day IS NULL` after the first commits and matches
+zero rows. No "done" marker exists to fall out of step.
 
 **Where it runs: at every boot, after migrations and before the server listens.** On SQLite that's
 in `boot.ts` `STARTUP.sqlite.start`, after `migrate` and `foldUserEmailCase` (`boot.ts:59-61`), on
@@ -259,8 +309,8 @@ stay valid and correct.
 **Lost:** freshness, not data. Every instant N−1 changes gets its pair cleared by the trigger in the
 same statement, including an A → B → A round trip, so no stale or revived day survives the
 rollback. Rows N−1 inserts have NULL pairs. After re-upgrading, the next N boot fills them with
-precedence 3, so a day N had taken from the request zone is replaced by the owner-zone day once
-N−1 has changed that instant. Rows N−1 deletes, or replaces through its own restore, take their
+D3, so once N−1 has changed an instant, the day N took from the request is replaced by D3's day
+for the new instant. Rows N−1 deletes, or replaces through its own restore, take their
 pairs with them. Nothing a user sees changes, because no release up to the read switch reads days.
 
 ## (f) Tests per engine
@@ -274,26 +324,31 @@ wrong day, fails on the day assertion even when the pair passes `valid()`.
 
 Fixture used throughout: Auckland local noon on 15 Jan 2025 is `A = 2025-01-14T23:00Z`. Its day is
 `2025-01-15` in `Pacific/Auckland` and `2025-01-14` in UTC. The owner's `users.time_zone` is NULL
-(so UTC) unless a test sets it.
+unless a test sets it. A legacy row's expected day is never computed in a test: it is the literal
+from `D3_CASES` (`insurance/__tests__/d3-cases.ts`), a table of (instant, owner zone, day) copied
+from D3's text, including its ambiguous-hour cases.
 
 | Test (new unless noted) | What it proves | SQLite | Postgres |
 |---|---|---|---|
+| `insurance/__tests__/term-days.test.ts` | `backfillDay` returns each `D3_CASES` day, including the ambiguous hour and a NULL owner zone. `datePair(A, 'Pacific/Auckland')` is `{ day: '2025-01-15', from: A }` | ✓ | ✓ |
 | `insurance/__tests__/term-days-dual-write.test.ts`, writes | Create, add and update with `timeZone: Pacific/Auckland` store `start_day = '2025-01-15'` and `start_day_from = A` (rows 1, 2, 6). No zone → `'2025-01-14'`. Car inserts and resets (rows 3–5) leave NULL/NULL | repository path | one-statement + fallback |
-| same file, preserved premium | Create in Auckland with a `totalCost`, so premium expense rows exist. First assert that `termEditPricing(previous, rows, request).premium` is defined for the next request, which pins the branch. Then PUT the same `startDate`/`endDate` instants with `timeZone: Pacific/Auckland` and no pricing change. The update succeeds (the fit check ran with no zone), `start_day = '2025-01-15'`, `start_day_from = A`, and the premium rows keep their ids and amounts | repository path | one-statement + fallback |
+| same file, preserved premium | Create with `timeZone: UTC` and a `totalCost`, so premium expense rows exist, and assert `start_day = '2025-01-14'` first. Then assert that `termEditPricing(previous, rows, request).premium` is defined for the next request, which pins the branch. Then PUT the same `startDate`/`endDate` instants with `timeZone: Pacific/Auckland` and no pricing change. The update succeeds (the fit check ran with no zone), `start_day` moves to `'2025-01-15'` with `start_day_from = A` (and the end pair likewise), so a no-op that skipped the pair fails, and the premium rows keep their ids and amounts | repository path | one-statement + fallback |
 | same file, same-day N change | Update the start from A to Auckland 09:00 on the same day (`2025-01-14T20:00Z`). `start_day_from` becomes the new instant and `start_day` stays `'2025-01-15'`, so the day is unchanged and the pair still valid | ✓ | one-statement + fallback |
-| same file, first_due | After create, `first_due_day`/`_from` equal the start pair. A term inserted by raw legacy SQL (N−1 shape) with owner zone `Pacific/Auckland`, then an N edit that doesn't send `startDate`: `first_due_day = '2025-01-15'` and `first_due_day_from = A` (owner rule). Deleting a sibling term (routes.ts:503, write-plan.ts:391-406) repairs the surviving N−1 term's `first_due` pair the same way, with no request zone | ✓ | one-statement + fallback |
-| same file, sweep | For each insurance body in `test-helpers/route-bodies.ts`, snapshot both tables before the request and compare after. Only rows the request inserted, or whose legacy instants changed, are asserted. Each must be valid and have `day = calendarDayIn(instant, requestZone ?? 'UTC')`, or for `first_due` the start day (or the owner-rule day when the start pair is invalid). The legacy-only fixture row from `sweep-records.ts:103` stays out of the assertion unless a request writes it | ✓ | ✓ |
-| `db/__tests__/plain-date-trigger.test.ts` | Raw legacy `UPDATE`s as N−1 issues them: a same-day change, a NULL-ing, and A → B → A after an N Auckland write. Each leaves the pair NULL (NULL/NULL for the NULL case). After the ABA and a backfill, `start_day = '2025-01-14'`, not the revived `'2025-01-15'`. An N write that keeps the instant doesn't fire the trigger. Covers all six columns | ✓ | ✓ |
-| `db/__tests__/plain-date-backfill.test.ts` | Legacy-only `INSERT`/`UPDATE` → invalid → backfilled to the owner-rule day. NULL and invalid zones → UTC. An N day whose request zone differs from the owner zone survives a backfill | ✓ | ✓ |
+| same file, first_due | After create, `first_due_day`/`_from` equal the start pair. A term inserted by raw legacy SQL (N−1 shape) with owner zone `Pacific/Auckland`, then an N edit that doesn't send `startDate`: `first_due_day` is the `D3_CASES` day for (A, Auckland) and `first_due_day_from = A`, because the start pair is invalid. Deleting a sibling term (routes.ts:503, write-plan.ts:391-406) repairs the surviving N−1 term's `first_due` pair the same way, with no request zone | ✓ | one-statement + fallback |
+| same file, sweep | For each insurance body in `test-helpers/route-bodies.ts`, snapshot both tables before the request and compare after, one entry per (row key, column) date pair: `id` or `(term_id, vehicle_id)`, times its legacy columns. A pair counts as written when its row is new, or when its instant, day or `from` differs from before. Only written pairs are asserted, each on its own: valid, and `day = calendarDayIn(instant, requestZone ?? 'UTC')`, or for `first_due` the start day when the start pair is valid, else the `D3_CASES` day. Untouched pairs on the same row aren't asserted. So the add-term body (`route-bodies.ts:92-98`) on the policy seeded at `sweep-records.ts:98-106` passes: the surviving legacy term's `first_due` pair is written and asserted, and its untouched, still-invalid start and end pairs are not. A rewrite to the same instant in a new zone shows no instant diff, so the preserved-premium test covers that case | ✓ | ✓ |
+| `db/__tests__/plain-date-trigger.test.ts` | Raw legacy `UPDATE`s as N−1 issues them: a same-day change, a NULL-ing, and A → B → A after an N Auckland write. Each leaves the pair NULL (NULL/NULL for the NULL case). After the ABA the pair is NULL/NULL, so N's `'2025-01-15'` isn't revived. A backfill then writes the `D3_CASES` day for A with `from = A`. An N write that keeps the instant doesn't fire the trigger. Covers all six columns | ✓ | ✓ |
+| `db/__tests__/plain-date-backfill.test.ts` | Legacy-only `INSERT`/`UPDATE` → invalid → backfilled to the `D3_CASES` day, with `from` equal to the instant. An N day whose request zone differs from the owner zone survives a backfill | ✓ | ✓ |
 | same file, cursor | Chunk size 2 across chunk boundaries. Several cars on one term, so the `(term_id, vehicle_id)` cursor carries over within one `term_id`. A row inserted behind the cursor waits for the next run | ✓ | ✓ |
-| same file, guards | Step the generator and change the row between the read and the update: (1) legacy A → B → A, same zone → day = `calendarDayIn(A, zone)`, row counted as written; (2) the same ABA plus the owner's zone set to Auckland → 0 rows, pair still invalid, and the next run writes `'2025-01-15'`; (3) an N dual write back to A → 0 rows, N's pair kept; (4) a legacy change to B → 0 rows; (5) the policy changing owner → 0 rows | ✓ | ✓ |
+| same file, guards | Step the generator and change things between the chunk read and the owner step: (1) legacy A → B → A, same zone → the `D3_CASES` day for (A, UTC), row counted as written; (2) the same ABA plus the owner's zone set to Auckland → the day for (A, Auckland), because the zone is read under the lock; (3) an N dual write back to A → 0 rows, N's pair kept; (4) a legacy change to B → 0 rows; (5) the policy changing owner → 0 rows. Then step to just after the lock reads and change the zone through the test's own handle on the database, so the guard is all that stands between it and the `UPDATE`: 0 rows, pair still invalid | ✓ | ✓ |
+| same file, SQLite writer lock | Hold the generator inside an owner step. A second `bun:sqlite` connection on the same file, with `busy_timeout` 0, gets `SQLITE_BUSY` on both a legacy `UPDATE` of the term and an `UPDATE users SET time_zone`. After `COMMIT` both succeed, and the pair the backfill wrote is cleared by the trigger for the instant change and kept for the zone change | ✓ | — |
+| same file, lock order | Every owner step's statements, in order: the preferences lock, then the `users` lock, then the `UPDATE`s. On Postgres the two locks carry `FOR SHARE` | ✓ | ✓ |
 | same file, idempotency | A second run writes 0 rows, and the table dump is byte-identical. Two interleaved runs end in the same state | ✓ | ✓ |
-| `sync/__tests__/restore-merge.test.ts` (extend) | Restored rows get pairs from the owner rule, with the day value asserted. A forged `*_day` or `*_day_from` in the archive is ignored | ✓ | ✓ |
+| `sync/__tests__/restore-merge.test.ts` (extend) | Restored rows get pairs from D3, with the `D3_CASES` day asserted. A forged `*_day` or `*_day_from` in the archive is ignored | ✓ | ✓ |
 | `db/__tests__/migration-startup.test.ts` (extend) | SQLite boot backfills a file DB that holds legacy-only rows. A failing backfill logs and boot carries on | ✓ | — |
 | `db/__tests__/migration-startup.test.ts` (extend, Postgres case) | `startPostgres` with PGlite backfills before it returns | — | ✓ |
 | `db/__tests__/migration-helpers.test.ts` (extend) | `openMigratedDatabase()` is still sync. The key changes with `PLAIN_DATE_BACKFILL_VERSION`. Custom folders still build | ✓ | — |
 | `db/__tests__/start-pglite.test.ts` (extend) | The `migratedPglite` key changes with the version. Custom folders still build. The template has the new columns and the trigger function | — | ✓ |
-| `insurance/__tests__/insurance-two-connections.test.ts` (extend; `test:postgres-locks`) | On real Postgres, a backfill update racing an N term update commits only N's pair, and a legacy update racing the backfill leaves the pair invalid | — | ✓ |
+| `insurance/__tests__/insurance-two-connections.test.ts` (extend; `test:postgres-locks`) | On real Postgres, with three connections. (1) The review interleaving: invalid A, owner UTC. N−1 opens a transaction with A → B → A and holds it. The backfill takes its locks, and its `UPDATE` waits. A zone change to Auckland is then sent, and it waits too (checked in `pg_stat_activity` as `wait_event_type = 'Lock'`). N−1 commits, then the backfill commits the day for (A, UTC) with `from = A`, and only then does the zone change commit. (2) The zone change commits before the backfill's lock read → the day for (A, Auckland). (3) An N term update racing the backfill → only N's pair. (4) A legacy update to B racing it → the pair stays invalid. (5) A currency change and an insurance write racing a backfill → no 40P01 | — | ✓ |
 
 ## Decisions
 
@@ -301,11 +356,11 @@ Fixture used throughout: Auckland local noon on 15 Jan 2025 is `A = 2025-01-14T2
 |---|---|---|---|
 | Per-column provenance `*_day_from` (nullable, same type as legacy); valid iff equal to the instant NULL-safely and the day is NULL exactly when the instant is | two-way | a later additive migration drops the six columns on each engine. Their values derive from the legacy columns, so nothing is lost, and no API or export reads them | nothing |
 | Staleness triggers (SQLite AFTER UPDATE OF, Postgres BEFORE UPDATE OF) clear a pair when its instant changes without a matching `from` | two-way | a later migration drops the triggers and the function. The migration guard only protects migrations already on `main`, and those can't be edited | nothing; the read switch and the contract can keep them or drop them |
-| Zone precedence: request zone, else UTC for N requests; owner `users.time_zone`, else UTC, when no request zone is in hand | two-way | change `ruleZone` and bump `PLAIN_DATE_BACKFILL_VERSION`. To re-derive days already written, a migration NULLs every `*_day_from` and the next boot fills them all. That replaces request-zone days with the new rule's days, the same loss as (e). Nothing reads days before the read switch | nothing |
-| Day from `dayZone`, passed separately from the pricing zone | two-way | code only | nothing |
-| `first_due` pair: copy a valid start pair, else the owner rule; `changed()` compares the pair | two-way | code only | nothing |
+| N request day from `dayZone` (the body's `timeZone`, else UTC), passed separately from the pricing zone | two-way | code only. It changes only later writes; days already stored stay as their requests set them, and nothing re-derives them | nothing |
+| D3 used only for legacy rows (backfill, `first_due` with an invalid start pair, restore), through one `backfillDay` | two-way | code only. D3 itself is approved, not decided here | nothing |
+| `first_due` pair: copy a valid start pair, else D3; `changed()` compares the pair | two-way | code only | nothing |
 | Backfill at every boot, selected by `valid()`, no done marker, no worker | two-way | code only; a worker can be added later | nothing |
-| Per-row `UPDATE` guarded on (instant, `from`, owner, owner zone) as read; chunk 500; keyset cursors | two-way | code only | nothing |
+| One transaction per owner: preferences `FOR SHARE`, then `users` `FOR SHARE` (SQLite: `BEGIN IMMEDIATE`), then per-row `UPDATE`s guarded on the instant as read, the zone as locked, the owner, and a NULL day and `from`; chunk 500; keyset cursors | two-way | code only. A zone change waits at most one owner step | nothing |
 | One generator with sync and async drivers; templates run it for the app's own folders; version in both keys | two-way | test helpers only | nothing |
 | Restore and seed derive pairs and ignore incoming day fields | two-way | code only; the backup format is untouched | nothing |
 | A failed backfill at boot only warns | two-way | code only | nothing |
