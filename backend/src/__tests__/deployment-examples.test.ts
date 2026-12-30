@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESTORE_PART_MAX_BYTES } from '../api/sync/restore-body-limit';
 import { GLOBAL_MAX_BODY_SIZE } from '../app';
@@ -422,7 +422,6 @@ describe('the Postgres example', () => {
 describe('the Litestream example', () => {
   const OVERRIDE = 'docs/examples/docker-compose.litestream.yml';
   const LITESTREAM = 'docs/examples/litestream.yml';
-  const OVERRIDE_FILE = basename(OVERRIDE);
 
   test('it turns the backend checkpoints off with a value the backend reads', () => {
     expect(backendEnvKeys(OVERRIDE)).toEqual(['WAL_CHECKPOINTS']);
@@ -456,65 +455,44 @@ describe('the Litestream example', () => {
   });
 
   test('the restore drill runs both containers as the host user and gives the drill backend no .env', () => {
-    const { restore, backend } = drillSteps();
-    for (const step of [restore, backend]) expect(step).toContain('--user "$(id -u):$(id -g)"');
-    expect(backend).toMatch(/^docker run -d /);
-    expect(backend).not.toContain('--env-file');
-    expect(backend).toContain('-p 127.0.0.1:');
+    const runs = drillBlock().split('docker run').slice(1);
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run).toContain('--user "$(id -u):$(id -g)"');
+    expect(runs[1]).not.toContain('--env-file');
+    expect(runs[1]).toContain('-p 127.0.0.1:');
   });
 
-  test("the restore drill's restore step gets the add-on's environment and nothing more", () => {
-    const words = drillSteps().restore.split(/\s+/);
-    expect(words.slice(0, 7)).toEqual([
-      'docker',
-      'compose',
-      '-f',
-      basename(COMPOSE),
-      '-f',
-      OVERRIDE_FILE,
-      'run',
-    ]);
-    expect(words).toContain('--no-deps');
-    expect(words.filter((word) => /^(-e|--env)/.test(word) || word.endsWith('.env'))).toEqual([]);
-    expect(words[words.indexOf('restore') - 1]).toBe('litestream');
-
-    const base = Bun.YAML.parse(repoFile(COMPOSE)) as ComposeEnvironments;
+  test('the restore drill gives the restore container only the Litestream settings, no live volume or network, and a fresh output directory', () => {
+    const words = drillRestoreWords();
+    const flagValues = (flag: string) =>
+      words.flatMap((word, index) => (word === flag ? [words[index + 1]] : []));
     const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeEnvironments).services.litestream;
-    expect(base.services.litestream).toBeUndefined();
-    expect(addOn?.env_file).toBeUndefined();
-    const names = (addOn?.environment ?? []).map((entry) => entry.split('=')[0]).sort();
-    expect(names).toEqual([
-      'LITESTREAM_ACCESS_KEY_ID',
-      'LITESTREAM_BUCKET',
-      'LITESTREAM_ENDPOINT',
-      'LITESTREAM_SECRET_ACCESS_KEY',
+    const allowed = (addOn?.environment ?? []).map((entry) => entry.split('=')[0]).sort();
+    expect(allowed).toHaveLength(4);
+    expect(words.filter((word) => word.startsWith('--env') || word.endsWith('.env'))).toEqual([]);
+    expect(flagValues('-e').sort()).toEqual(allowed);
+    expect(words.filter((word) => /^--(network|net|volumes-from|mount)\b/.test(word))).toEqual([]);
+    expect(flagValues('-v').map((mount) => mount.split(':')[0])).toEqual([
+      '"$PWD/litestream.yml',
+      '"$DRILL',
     ]);
-    for (const entry of addOn?.environment ?? []) {
-      const name = entry.split('=')[0];
-      expect(entry).toStartWith(`${name}=\${${name}:?`);
-    }
-  });
+    expect(words.at(-1)).toBe('&&');
 
-  test('the restore drill writes no file of its own and starts the backend only after a restore succeeds', () => {
-    expect(drillBlock()).not.toContain('>');
-    const { chain } = drillSteps();
-    expect(chain).toHaveLength(2);
-    expect(chain[0]).toContain(' restore ');
-    expect(chain[1]).toMatch(/^docker run -d /);
+    const block = drillBlock();
+    expect(block).toContain('DRILL="$(mktemp -d)"');
+    expect(block).not.toContain('mkdir');
+    expect(block.match(/rm -rf \S+/g)).toEqual(['rm -rf "$DRILL"']);
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
     const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.litestream?.image;
     expect(addOn).toMatch(/^litestream\/litestream:\d+\.\d+\.\d+$/);
-    expect(drillSteps().restore).not.toContain('litestream/litestream:');
-    expect(drillSteps().restore).toContain(` ${OVERRIDE_FILE} run `);
+    expect(drillRestoreImage()).toBe(addOn);
   });
 });
 
 type ComposeImages = { services: Record<string, { image?: string }> };
-type ComposeEnvironments = {
-  services: Record<string, { environment?: string[]; env_file?: unknown } | undefined>;
-};
+type ComposeEnvironments = { services: Record<string, { environment?: string[] } | undefined> };
 type ServiceStep = {
   id?: string;
   uses?: string;
@@ -594,18 +572,15 @@ function drillBlock(): string {
   return repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
 }
 
-function drillSteps(): { chain: string[]; restore: string; backend: string } {
-  const commands = drillBlock()
-    .replace(/\\\n\s*/g, ' ')
-    .replace(/&&\n/g, '&& ')
-    .split('\n');
-  const chain = (commands.find((line) => / restore /.test(line)) ?? '').split(/\s*&&\s*/);
-  const restore = chain.find((step) => / restore /.test(step)) ?? '';
-  const backend =
-    commands
-      .flatMap((line) => line.split(/\s*&&\s*/))
-      .find((step) => step.startsWith('docker run')) ?? '';
-  return { chain, restore, backend };
+function drillRestoreWords(): string[] {
+  const commands = drillBlock().replace(/\\\n/g, ' ').split('\n');
+  const restore = commands.find((line) => /^docker run .* restore /.test(line)) ?? '';
+  return restore.trim().split(/\s+/);
+}
+
+function drillRestoreImage(): string | undefined {
+  const words = drillRestoreWords();
+  return words[words.indexOf('restore') - 1];
 }
 
 function publishedPorts(stack: string, name: string): string[] {

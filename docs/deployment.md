@@ -600,24 +600,26 @@ Do this once when you set Litestream up, and then monthly. It never touches the 
 
 ```bash
 TAG=0.2.0    # the backend tag your stack runs
-mkdir -p drill
-docker compose -f docker-compose.yml -f docker-compose.litestream.yml run --rm --no-deps \
-  --user "$(id -u):$(id -g)" -v "$PWD/drill:/out" litestream \
+DRILL="$(mktemp -d)"
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
+  -v "$DRILL:/out" -e LITESTREAM_ACCESS_KEY_ID -e LITESTREAM_SECRET_ACCESS_KEY \
+  -e LITESTREAM_BUCKET -e LITESTREAM_ENDPOINT litestream/litestream:0.3.13 \
   restore -o /out/vroom.db /data/vroom.db &&
 docker run -d --rm --name vroom-drill --user "$(id -u):$(id -g)" -e NODE_ENV=development \
-  -p 127.0.0.1:3091:3001 -v "$PWD/drill:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG
+  -p 127.0.0.1:3091:3001 -v "$DRILL:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG
 sleep 10 && curl http://127.0.0.1:3091/health
-docker stop vroom-drill && rm -rf drill
+docker stop vroom-drill && rm -rf "$DRILL"
 ```
 
-A `200` from `/health` means the restored file opens and migrates. To check the data itself before
-the `docker stop`, compare `sqlite3 drill/vroom.db 'select count(*) from expenses'` with the live
-instance. The drill backend is published on loopback only and never on the live port.
+Run it in a shell where the four `LITESTREAM_*` values from `.env` are exported
+(`export LITESTREAM_BUCKET=…` and so on). Each `-e` flag passes just that one variable, so the
+encryption key and the other secrets in `.env` stay out of the container that holds the backup copy.
+The restored copy goes into a new, empty directory that `mktemp -d` makes for this run, the cleanup
+removes only that directory, and the drill backend doesn't start if the restore fails.
 
-The restore runs as the add-on's own `litestream` service, so its container gets only the four
-`LITESTREAM_*` values the stack passes, and the encryption key and the other secrets in `.env` stay
-out of the container that holds the backup copy. Compose stops before it starts if one of them is
-missing, and the drill backend starts only after a successful restore.
+A `200` from `/health` means the restored file opens and migrates. To check the data itself before
+the `docker stop`, compare `sqlite3 "$DRILL/vroom.db" 'select count(*) from expenses'` with the live
+instance. The drill backend is published on loopback only and never on the live port.
 
 Both containers run as your own user, so the backend can write the restored file and its `-wal`
 and `-shm` files. The drill backend gets no `.env`: without the encryption key it can't decrypt
@@ -1131,12 +1133,13 @@ or a home server you share:
 - **First drill, once, on the real host:** run the [restore drill](#restore-drill) before anyone
   else signs in. It runs both containers as your own user (`--user`), and this is what proves your
   host's file permissions let the backend open a restored file; it hasn't been tested on every
-  host. The first time, paste the lines one at a time and leave `--rm` off the
+  host. The first time, paste the lines one at a time and leave `--rm` off the second
   `docker run`, so a backend that fails at start stays around to read:
-  - a failed restore (the `docker compose run`) prints its error in the terminal;
+  - a failed restore (the first `docker run`) prints its error in the terminal;
   - if `/health` doesn't answer `200`, run `docker logs vroom-drill`. A permissions error there
     usually means the `drill` folder or its files aren't owned by the user you ran it as. On
-    SELinux hosts (Fedora, RHEL), add `:Z` to each `-v` mount;
+    SELinux hosts (Fedora, RHEL), add `:Z` to each `-v` mount (`:ro,Z` on the `litestream.yml`
+    one);
   - clean up with `docker rm -f vroom-drill && rm -rf drill`.
 - **Legal pages:** fill in `frontend/src/routes/privacypolicy` and `termsofservice` with who runs
   the server, how to reach you, what is stored and for how long, the services involved (your host,
