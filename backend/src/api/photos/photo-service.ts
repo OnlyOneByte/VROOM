@@ -23,10 +23,10 @@ import {
   type StorageRef,
 } from '../providers/domains/storage/storage-provider';
 import { providerForRef } from './hand-over-source';
-import { validateEntityOwnership } from './helpers';
+import { ALLOWED_MIME_TYPES, validateEntityOwnership } from './helpers';
 import type { PhotoServing } from './photo-ref-repository';
 
-export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+export { ALLOWED_MIME_TYPES };
 
 export const MAX_FILE_SIZE = 10_485_760;
 

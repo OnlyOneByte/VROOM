@@ -50,7 +50,6 @@ export const AUDITED_ROUTES: Record<string, readonly AuditAction[]> = {
   'POST /api/v1/admin/users/:id/disable': ['account.disabled'],
   'POST /api/v1/admin/users/:id/enable': ['account.enabled'],
   'POST /api/v1/admin/users/:id/sessions/end': ['account.sessions_ended'],
-  'POST /api/v1/admin/users/:id/deletion': ['account.deletion_scheduled'],
   'POST /api/v1/roles': ['role.created'],
   'DELETE /api/v1/roles/:id': ['role.deleted'],
   'PUT /api/v1/roles/:id/permissions': ['role.permissions_changed'],

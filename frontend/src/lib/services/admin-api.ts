@@ -19,29 +19,6 @@ export interface ServerAccount {
 	signInMethods: string[];
 }
 
-export interface AdminDeletionPreview {
-	graceDays: number;
-	dueAt: number | null;
-	sharedVehicleCount: number;
-	removes: {
-		vehicles: number;
-		expenses: number;
-		photos: number;
-		trips: number;
-		insurancePolicies: number;
-	};
-}
-
-export interface AdminScheduledDeletion {
-	id: string;
-	requestedAt: number;
-	dueAt: number;
-}
-
-function deletionPath(id: string): string {
-	return `/admin/users/${encodeURIComponent(id)}/deletion`;
-}
-
 export interface AuditEvent {
 	id: string;
 	occurredAt: number;
@@ -161,13 +138,5 @@ export const adminApi = {
 
 	async removeServerRole(userId: string, roleId: string): Promise<void> {
 		await apiClient.delete(`/role-assignments${buildQueryString({ userId, roleId })}`);
-	},
-
-	deletionPreview(id: string): Promise<AdminDeletionPreview> {
-		return apiClient.get<AdminDeletionPreview>(deletionPath(id));
-	},
-
-	scheduleDeletion(id: string, confirm: string): Promise<AdminScheduledDeletion> {
-		return apiClient.post<AdminScheduledDeletion>(deletionPath(id), { confirm });
 	}
 };

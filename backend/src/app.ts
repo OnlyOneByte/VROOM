@@ -11,7 +11,6 @@ import { adminUserRoutes } from './api/admin/users';
 import { routes as analyticsRoutes } from './api/analytics/routes';
 import { routes as assistantRoutes } from './api/assistant/routes';
 import { auditRoutes } from './api/audit/audit-routes';
-import { adminDeletionRoutes } from './api/auth/admin-deletion-routes';
 import { routes as authRoutes } from './api/auth/routes';
 import { INSTALLED_APP_HEADER } from './api/auth/session-details';
 import { redactFeedTokens } from './api/calendar/feed-token-redaction';
@@ -209,7 +208,6 @@ app.route('/api/v1/calendar', calendarRoutes);
 app.route('/api/v1/admin', signupRoutes);
 app.route('/api/v1/admin', auditRoutes);
 app.route('/api/v1/admin', adminUserRoutes);
-app.route('/api/v1/admin/users', adminDeletionRoutes);
 app.route('/api/v1/admin', adminHealthRoutes);
 app.route('/api/v1/admin', adminServerSettingsRoutes);
 

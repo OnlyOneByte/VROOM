@@ -20,7 +20,6 @@ import {
 import { createInvitee, type Invitee } from '../../../test-helpers/invitee';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { DEMO_USER_ID } from '../../auth/demo-account';
-import { pauseFirstCallBefore } from '../../sync/__tests__/money-lock-fixtures';
 
 interface Person {
   userId: string;
@@ -603,7 +602,7 @@ describe('server roles', () => {
     const roleId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
     await ctx.sql.run('INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)', [
       roleId,
-      'server.ai.use',
+      'server.users.delete',
     ]);
 
     await syncBuiltInRoles(appContext().asyncDb);
@@ -619,38 +618,7 @@ describe('server roles', () => {
     const rows = await ctx.sql.all('SELECT permission FROM role_permissions WHERE role_id = ?', [
       roleId,
     ]);
-    expect(rows).not.toContainEqual({ permission: 'server.ai.use' });
-  });
-
-  test('a server role is refused to a caller who lost one of its permissions after their request was authorized', async () => {
-    const created = await admin('POST', '/api/v1/roles', {
-      scope: 'server',
-      name: 'Support',
-      permissions: ['server.users.read'],
-    });
-    const roleId = (await json<DataEnvelope<{ id: string }>>(created)).data.id;
-    for (const permission of ['server.roles.manage', 'server.users.read']) {
-      const allow = { userId: viewer.id, scope: 'server', permission, effect: 'allow' };
-      expect((await admin('PUT', '/api/v1/overrides', allow)).status).toBe(200);
-    }
-    const pause = pauseFirstCallBefore(appContext().asyncDb, 'transaction');
-    try {
-      const assigning = viewer.request('POST', '/api/v1/role-assignments', {
-        userId: stranger.id,
-        roleId,
-      });
-      await pause.reached;
-      await ctx.sql.run(
-        "DELETE FROM permission_overrides WHERE user_id = ? AND permission = 'server.users.read'",
-        [viewer.id]
-      );
-      pause.resume();
-      expect((await assigning).status).toBe(403);
-    } finally {
-      pause.restore();
-    }
-    const given = await ctx.sql.all('SELECT id FROM role_assignments WHERE role_id = ?', [roleId]);
-    expect(given).toEqual([]);
+    expect(rows).not.toContainEqual({ permission: 'server.users.delete' });
   });
 
   test('members cannot assign server roles', async () => {

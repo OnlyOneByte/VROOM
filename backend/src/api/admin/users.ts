@@ -17,12 +17,9 @@ import {
 import { ConflictError, ForbiddenError, NotFoundError } from '../../errors';
 import { changeTracker, requireAuth } from '../../middleware';
 import { authorize, serverResource } from '../../permissions/authorize';
-import { resolverFor } from '../../permissions/grants';
+import { ROLE_MANAGE_PERMISSION, resolverFor } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import {
-  keepingARoleManager,
-  refuseOutranking as refuseOutrankingBy,
-} from '../../permissions/role-managers';
+import { keepingARoleManager } from '../../permissions/role-managers';
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { recordAccountEvent } from '../auth/account-events';
@@ -157,17 +154,23 @@ async function targetAccount(tx: AppHandle, id: string) {
   return user;
 }
 
+async function actorCanManageRoles(tx: AppHandle, actorId: string): Promise<boolean> {
+  const actor = await resolverFor(actorId, [SERVER_RESOURCE], tx);
+  if (!actor.can(USERS_MANAGE_PERMISSION, SERVER_RESOURCE).allow) {
+    throw new ForbiddenError("You don't have permission to do that");
+  }
+  return actor.can(ROLE_MANAGE_PERMISSION, SERVER_RESOURCE).allow;
+}
+
 async function refuseOutranking(
   tx: AppHandle,
   actorId: string,
   targetId: string,
   refusal: string
 ): Promise<void> {
-  const actor = await resolverFor(actorId, [SERVER_RESOURCE], tx);
-  if (!actor.can(USERS_MANAGE_PERMISSION, SERVER_RESOURCE).allow) {
-    throw new ForbiddenError("You don't have permission to do that");
-  }
-  await refuseOutrankingBy(tx, actor, targetId, refusal);
+  if (await actorCanManageRoles(tx, actorId)) return;
+  const target = await resolverFor(targetId, [SERVER_RESOURCE], tx);
+  if (target.can(ROLE_MANAGE_PERMISSION, SERVER_RESOURCE).allow) throw new ForbiddenError(refusal);
 }
 
 export const adminUserRoutes = new Hono();

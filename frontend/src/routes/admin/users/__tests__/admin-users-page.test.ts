@@ -282,30 +282,6 @@ describe('Users page', () => {
 		expect(roles).not.toHaveBeenCalled();
 	});
 
-	test('server.users.delete alone opens Manage with Delete account and no manage-only actions', async () => {
-		signup.serverRules.mockResolvedValue(
-			packRules(
-				['server.users.read', 'server.users.delete'].map(action => ({ action, subject: 'all' }))
-			) as PackedRules
-		);
-		render(UsersPage);
-		await screen.findByTestId('users-table');
-		await fireEvent.click(screen.getByRole('button', { name: 'Manage sam@example.com' }));
-		const sheet = await screen.findByTestId('manage-account');
-		expect(within(sheet).getByRole('button', { name: 'Delete account' })).toBeInTheDocument();
-		expect(within(sheet).queryByRole('button', { name: 'Turn off' })).toBeNull();
-		expect(within(sheet).queryByRole('button', { name: 'Sign out everywhere' })).toBeNull();
-	});
-
-	test('without server.users.delete the Manage sheet offers no Delete account', async () => {
-		render(UsersPage);
-		await screen.findByTestId('users-table');
-		await fireEvent.click(screen.getByRole('button', { name: 'Manage sam@example.com' }));
-		const sheet = await screen.findByTestId('manage-account');
-		expect(within(sheet).getByRole('button', { name: 'Turn off' })).toBeInTheDocument();
-		expect(within(sheet).queryByRole('button', { name: 'Delete account' })).toBeNull();
-	});
-
 	test('a failed reject says so and keeps the question open', async () => {
 		signup.reject.mockRejectedValue(new Error('offline'));
 		render(UsersPage);

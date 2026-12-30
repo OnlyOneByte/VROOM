@@ -1,12 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { scanA11y } from './support/axe';
-import {
-	addSessionCookie,
-	ADMIN_ACCOUNTS,
-	fulfillData,
-	mockApi,
-	mockServerAdmin
-} from './support/mock-api';
+import { addSessionCookie, fulfillData, mockApi, mockServerAdmin } from './support/mock-api';
 
 test('an admin finds Users under More and signs an account out everywhere', async ({
 	page,
@@ -144,87 +138,4 @@ test('the old server settings address opens Server settings', async ({ page, con
 		'aria-current',
 		'page'
 	);
-});
-
-test('on a 375px phone an admin deletes the account they confirmed, without sideways scrolling', async ({
-	page,
-	context
-}, testInfo) => {
-	const unbroken = `${'W'.repeat(64)}@example.com`;
-	await addSessionCookie(context);
-	await mockApi(page);
-	await mockServerAdmin(page);
-	await page.route('**/api/v1/auth/capabilities', route =>
-		fulfillData(route, {
-			permissions: [],
-			roles: [],
-			rules: [
-				['server.users.read', 'all'],
-				['server.users.delete', 'all']
-			]
-		})
-	);
-	await page.route('**/api/v1/admin/users', route =>
-		fulfillData(
-			route,
-			ADMIN_ACCOUNTS.map(account =>
-				account.id === 'user-sam' ? { ...account, email: unbroken, displayName: unbroken } : account
-			)
-		)
-	);
-	const preview = {
-		graceDays: 7,
-		dueAt: null,
-		sharedVehicleCount: 2,
-		removes: { vehicles: 2, expenses: 41, photos: 3, trips: 0, insurancePolicies: 1 }
-	};
-	const scheduled: { url: string; body: unknown }[] = [];
-	await page.route('**/api/v1/admin/users/*/deletion', route => {
-		if (route.request().method() === 'GET') return fulfillData(route, preview);
-		scheduled.push({ url: route.request().url(), body: route.request().postDataJSON() });
-		return fulfillData(route, { id: 'user-sam', requestedAt: 1_710_000_000, dueAt: 1_710_604_800 });
-	});
-	await page.setViewportSize({ width: 375, height: 812 });
-	const overflow = () =>
-		page.evaluate(() => {
-			const sideways = document.documentElement.scrollWidth - window.innerWidth;
-			const boxes = [
-				...document.querySelectorAll(
-					'[data-testid="manage-account"], [data-testid="admin-delete-account"]'
-				)
-			];
-			return Math.max(sideways, ...boxes.map(box => box.scrollWidth - box.clientWidth));
-		});
-	const accessible = async (label: string) =>
-		expect((await scanA11y(page, testInfo, label)).ids).toEqual([]);
-	const sheet = page.getByTestId('manage-account');
-	const dialog = page.getByTestId('admin-delete-account');
-
-	await page.goto('/admin/users');
-	await page.getByRole('button', { name: `Manage ${unbroken}` }).click();
-	await expect(sheet.getByRole('heading', { name: unbroken })).toBeVisible();
-	expect(await overflow()).toBeLessThanOrEqual(1);
-	await expect(sheet.getByRole('button', { name: 'Turn off' })).toHaveCount(0);
-	await sheet.getByRole('button', { name: 'Delete account' }).click();
-	await expect(dialog.getByTestId('admin-delete-counts')).toBeVisible();
-	await expect(dialog.getByTestId('admin-delete-still-shared')).toContainText(
-		'This user still shares 2 cars.'
-	);
-	await expect(dialog.getByRole('button', { name: 'Delete account' })).toBeDisabled();
-	expect(await overflow()).toBeLessThanOrEqual(1);
-	await accessible('admin-delete-still-shared');
-	await dialog.getByRole('button', { name: 'Cancel' }).click();
-	await expect(dialog).toHaveCount(0);
-
-	preview.sharedVehicleCount = 0;
-	await sheet.getByRole('button', { name: 'Delete account' }).click();
-	await expect(dialog.getByRole('heading', { name: `Delete ${unbroken}?` })).toBeVisible();
-	await expect(dialog.getByText(unbroken, { exact: true })).toBeVisible();
-	await dialog.getByLabel(`Type ${unbroken} to confirm`).fill(unbroken);
-	expect(await overflow()).toBeLessThanOrEqual(1);
-	await accessible('admin-delete-confirm');
-	await dialog.getByRole('button', { name: 'Delete account' }).click();
-	await expect.poll(() => scheduled).toHaveLength(1);
-	expect(scheduled[0]?.url).toContain('/admin/users/user-sam/deletion');
-	expect(scheduled[0]?.body).toEqual({ confirm: unbroken });
 });
