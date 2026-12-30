@@ -20,6 +20,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'release' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
   BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
@@ -966,6 +969,27 @@ jobs:
           push: false
           tags: vroom-${{ matrix.image }}:check
           cache-from: type=gha,scope=${{ matrix.image }}-amd64
+
+      - name: Check runtime image permissions
+        env:
+          REF: vroom-${{ matrix.image }}:check
+          CODE_PATHS: ${{ matrix.image == 'backend' && 'dist drizzle drizzle-pg' || 'build package.json' }}
+          DATA_DIR: ${{ matrix.image == 'backend' && '/app/data' || '' }}
+        run: |
+          docker run --rm -e CODE_PATHS -e DATA_DIR "$REF" sh -euc '
+            fail() { echo "$1"; exit 1; }
+            [ "$(id -u)" != 0 ] || fail "unexpected runtime user"
+            if test -w /app; then fail "unexpected permissions: /app"; fi
+            for path in $CODE_PATHS; do
+              if test -w "$path"; then fail "unexpected permissions: $path"; fi
+              unexpected=$(find "$path" ! -user root -o ! -group root -o ! -type l -perm -002)
+              [ -z "$unexpected" ] || fail "unexpected permissions: $unexpected"
+            done
+            if [ -n "$DATA_DIR" ]; then
+              touch "$DATA_DIR/.write-probe" || fail "unexpected permissions: $DATA_DIR"
+              rm "$DATA_DIR/.write-probe"
+            fi
+          '
 
       - name: Check the frontend image passes its healthcheck and ships no package manager
         if: matrix.image == 'frontend'

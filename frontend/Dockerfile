@@ -26,8 +26,8 @@ RUN npm ci --omit=dev \
        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
        /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
 
-COPY --chown=nodejs:nodejs --from=builder /app/build ./build
-COPY --chown=nodejs:nodejs --from=builder /app/package.json ./
+COPY --from=builder /app/build ./build
+COPY --from=builder /app/package.json ./
 
 ENV NODE_ENV=production \
     PORT=3000 \

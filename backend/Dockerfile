@@ -20,9 +20,9 @@ RUN bun install --production --frozen-lockfile && \
     rm -rf node_modules/@tesseract.js-data/eng/4.0.0
 
 # The bundles in dist/, the migrations and node_modules are the whole runtime; src/ needs devDependencies.
-COPY --chown=bun:bun --from=builder /app/dist ./dist
-COPY --chown=bun:bun --from=builder /app/drizzle ./drizzle
-COPY --chown=bun:bun --from=builder /app/drizzle-pg ./drizzle-pg
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/drizzle-pg ./drizzle-pg
 
 RUN mkdir -p /app/data && chown -R bun:bun /app/data
 
