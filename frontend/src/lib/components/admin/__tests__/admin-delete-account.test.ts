@@ -23,7 +23,7 @@ const { adminApi, apiClient, appStore } = vi.hoisted(() => ({
 		post: vi.fn<(path: string, body?: unknown) => Promise<unknown>>(),
 		delete: vi.fn<(path: string) => Promise<unknown>>()
 	},
-	appStore: { showSuccess: vi.fn(), showError: vi.fn() }
+	appStore: { showSuccess: vi.fn(), showError: vi.fn(), addNotification: vi.fn() }
 }));
 
 vi.mock('#lib/services/admin-api.ts', () => ({ adminApi }));
@@ -136,6 +136,29 @@ describe('Manage sheet: Delete account', () => {
 		expect(counts).toHaveTextContent('Insurance policies 0');
 		expect(within(dialog).queryByRole('list')).toBeNull();
 		expect(adminApi.deletionPreview).toHaveBeenCalledWith('sam');
+	});
+
+	test('a confirmation that fails to download says so and opens nothing', async () => {
+		vi.doMock('../AdminDeleteAccountDialog.svelte', () => {
+			throw new Error('Failed to fetch dynamically imported module');
+		});
+		try {
+			render(ManageAccountSheet, sheet(account('sam'), { canDelete: true }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
+
+			await waitFor(() =>
+				expect(appStore.addNotification).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: 'error',
+						message: expect.stringContaining("Couldn't open the delete confirmation")
+					})
+				)
+			);
+			expect(screen.queryByTestId('admin-delete-account')).toBeNull();
+			expect(adminApi.deletionPreview).not.toHaveBeenCalled();
+		} finally {
+			vi.doUnmock('../AdminDeleteAccountDialog.svelte');
+		}
 	});
 
 	test('a failed preview says so, keeps Delete off and retries', async () => {
