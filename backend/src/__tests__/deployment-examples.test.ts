@@ -520,6 +520,10 @@ describe('the Litestream example', () => {
   test('the restore drill keeps its directory unless Docker confirms its backend container is gone', () => {
     const block = drillBlock();
     expect(block).toMatch(/^ {2}trap 'drill_cleanup "\$\?"' EXIT$/m);
+    const trap = block.indexOf("trap 'drill_cleanup");
+    expect(trap).toBeLessThan(block.indexOf('docker run'));
+    expect(trap).toBeLessThan(block.indexOf('for try in'));
+    expect(block).toMatch(/^ {2}trap 'drill_cleanup "\$\?"' EXIT\n {2}docker run --rm /m);
     const body = block
       .slice(block.indexOf('drill_cleanup() {'), block.indexOf("trap 'drill_cleanup"))
       .split('\n')
