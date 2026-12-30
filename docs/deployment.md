@@ -601,18 +601,23 @@ Do this once when you set Litestream up, and then monthly. It never touches the 
 ```bash
 TAG=0.2.0    # the backend tag your stack runs
 mkdir -p drill
+grep -E '^(LITESTREAM_ACCESS_KEY_ID|LITESTREAM_SECRET_ACCESS_KEY|LITESTREAM_BUCKET|LITESTREAM_ENDPOINT)=' .env > drill.env
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
-  -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
+  -v "$PWD/drill:/out" --env-file drill.env litestream/litestream:0.3.13 \
   restore -o /out/vroom.db /data/vroom.db
 docker run -d --rm --name vroom-drill --user "$(id -u):$(id -g)" -e NODE_ENV=development \
   -p 127.0.0.1:3091:3001 -v "$PWD/drill:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG
 sleep 10 && curl http://127.0.0.1:3091/health
-docker stop vroom-drill && rm -rf drill
+docker stop vroom-drill && rm -rf drill drill.env
 ```
 
 A `200` from `/health` means the restored file opens and migrates. To check the data itself before
 the `docker stop`, compare `sqlite3 drill/vroom.db 'select count(*) from expenses'` with the live
 instance. The drill backend is published on loopback only and never on the live port.
+
+The Litestream container gets only the four `LITESTREAM_*` values, the same ones the add-on passes,
+so the encryption key and the other secrets in `.env` stay out of the container that holds the
+backup copy.
 
 Both containers run as your own user, so the backend can write the restored file and its `-wal`
 and `-shm` files. The drill backend gets no `.env`: without the encryption key it can't decrypt

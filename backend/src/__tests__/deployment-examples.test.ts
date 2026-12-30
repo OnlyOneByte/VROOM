@@ -463,6 +463,23 @@ describe('the Litestream example', () => {
     expect(runs[1]).toContain('-p 127.0.0.1:');
   });
 
+  test('the restore drill gives Litestream only the LITESTREAM_* values the add-on passes', () => {
+    const service = (Bun.YAML.parse(repoFile(OVERRIDE)) as LitestreamCompose).services.litestream;
+    const addOnNames = (service?.environment ?? []).map((entry) => entry.split('=')[0]).sort();
+    expect(addOnNames).toHaveLength(4);
+    const drill = repoFile(DEPLOYMENT_GUIDE).split('### Restore drill')[1].split('```')[1];
+    const restore = drill.replace(/\\\n/g, ' ').split('docker run')[1];
+    const envFile = restore.match(/--env-file (\S+)/)?.[1] ?? '';
+    expect(envFile).toMatch(/^[\w-]+\.env$/);
+    expect(envFile).not.toBe('.env');
+    const file = envFile.replace('.', '\\.');
+    const written = drill.match(
+      new RegExp(`^grep -E '\\^\\(([A-Z_|]+)\\)=' \\.env > ${file}$`, 'm')
+    );
+    expect(written?.[1].split('|').sort()).toEqual(addOnNames);
+    expect(drill).toMatch(new RegExp(`&& rm -rf drill ${file}$`, 'm'));
+  });
+
   test('the restore drill runs the Litestream image the add-on pins', () => {
     const addOn = (Bun.YAML.parse(repoFile(OVERRIDE)) as ComposeImages).services.litestream?.image;
     expect(addOn).toMatch(/^litestream\/litestream:\d+\.\d+\.\d+$/);
@@ -471,6 +488,7 @@ describe('the Litestream example', () => {
 });
 
 type ComposeImages = { services: Record<string, { image?: string }> };
+type LitestreamCompose = { services: { litestream?: { environment?: string[] } } };
 type ServiceStep = {
   id?: string;
   uses?: string;
