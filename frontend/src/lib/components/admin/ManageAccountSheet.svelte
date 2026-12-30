@@ -281,6 +281,10 @@
 />
 {#if deleteLoaded}
 	{#await deleteDialog.promise then { default: AdminDeleteAccountDialog }}
-		<AdminDeleteAccountDialog bind:open={deleteOpen} target={deleting} onScheduled={afterScheduled} />
+		<AdminDeleteAccountDialog
+			bind:open={deleteOpen}
+			target={deleting}
+			onScheduled={afterScheduled}
+		/>
 	{:catch}{/await}
 {/if}

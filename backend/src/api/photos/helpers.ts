@@ -16,6 +16,19 @@ import {
 import { rowActions, splitActions } from '../expenses/entry-actions';
 import { policyDocumentResources } from '../insurance/access';
 
+export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+const UNSERVABLE_TYPE_HEADERS = {
+  'Content-Type': 'application/octet-stream',
+  'Content-Disposition': 'attachment',
+};
+
+function contentTypeHeaders(mimeType: string): Record<string, string> {
+  return ALLOWED_MIME_TYPES.includes(mimeType)
+    ? { 'Content-Type': mimeType }
+    : UNSERVABLE_TYPE_HEADERS;
+}
+
 export const photoUploadLimiter = rateLimiter({
   ...CONFIG.rateLimit.photoUpload,
   keyGenerator: (c) => `photoUpload:${c.get('user').id}`,
@@ -155,7 +168,7 @@ export async function parseUploadedPhoto(c: Context): Promise<File> {
 export function photoThumbnailResponse(buffer: Buffer, mimeType: string): Response {
   return new Response(buffer, {
     headers: {
-      'Content-Type': mimeType,
+      ...contentTypeHeaders(mimeType),
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, max-age=3600',
       'Cross-Origin-Resource-Policy': 'cross-origin',
