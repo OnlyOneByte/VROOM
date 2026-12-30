@@ -26,6 +26,7 @@ import {
 import { commonSchemas, zValidator } from '../../utils/validation';
 import { recordAudit } from '../audit/audit-log';
 import { recordAccountEvent } from '../auth/account-events';
+import { lockForSignOutEverywhere } from '../auth/account-lock-order';
 import { DEMO_USER_ID } from '../auth/demo-account';
 
 const SERVER_RESOURCE: Resource = { kind: 'server' };
@@ -264,6 +265,7 @@ adminUserRoutes.post(
       throw new ConflictError('To sign yourself out everywhere, use Sessions on your profile');
     }
     const ended = await appContext().asyncDb.transaction(async (tx) => {
+      await lockForSignOutEverywhere(tx, actorId, id);
       const user = await targetAccount(tx, id);
       await refuseOutranking(
         tx,

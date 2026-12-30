@@ -16,6 +16,7 @@ import {
 import { resolverFor } from '../../permissions/grants';
 import type { Resolver, Resource } from '../../permissions/resolve';
 import { refuseOutranking, roleManagersLock } from '../../permissions/role-managers';
+import { userRowsInIdOrder } from './account-lock-order';
 import {
   type DeletionPreview,
   deletionPreview,
@@ -115,29 +116,37 @@ export async function adminDeletionPreview(
 const carsOf = (ownerId: string) =>
   sql`select ${vehicles.id} from ${vehicles} where ${eq(vehicles.userId, ownerId)}`;
 
-function locksAfterItsCars(userId: string): LockTarget[] {
+function locksAfterItsCars(actor: AdminActor, userId: string): LockTarget[] {
   return [
     {
       strength: 'share',
       rows: sql`select 1 from ${vehicleShares} where ${vehicleShares.vehicleId} in (${carsOf(userId)})`,
     },
-    {
-      strength: 'update',
-      rows: sql`select 1 from ${users} where ${eq(users.id, userId)}`,
-    },
+    ...userRowsInIdOrder([
+      [actor.id, 'key share'],
+      [userId, 'update'],
+    ]),
     {
       strength: 'update',
       rows: sql`select 1 from ${sessions} where ${eq(sessions.userId, userId)}`,
     },
+    {
+      strength: 'key share',
+      rows: sql`select 1 from ${sessions} where ${eq(sessions.id, actor.sessionId)}`,
+    },
   ];
 }
 
-async function lockInSharedOrder(tx: AppHandle, targetId: string): Promise<void> {
+async function lockInSharedOrder(
+  tx: AppHandle,
+  actor: AdminActor,
+  targetId: string
+): Promise<void> {
   const itsRows = locksOnItsOwnRows(targetId);
   const [preferences, carsInIdOrder] = [itsRows.slice(0, 1), itsRows.slice(1)];
   await lockAccountMoney(tx, targetId);
   await lockAll(tx, [...roleManagersLock(), ...preferences]);
-  await lockAll(tx, [...carsInIdOrder, ...locksAfterItsCars(targetId)]);
+  await lockAll(tx, [...carsInIdOrder, ...locksAfterItsCars(actor, targetId)]);
 }
 
 async function liveSessionOf(tx: AppHandle, actor: AdminActor): Promise<boolean> {
@@ -163,7 +172,7 @@ export function adminScheduleGuard(
   confirm: string
 ): ScheduleGuard {
   return {
-    lock: (tx) => lockInSharedOrder(tx, targetId),
+    lock: (tx) => lockInSharedOrder(tx, actor, targetId),
     refuse: async (tx) => {
       if (!(await liveSessionOf(tx, actor))) {
         throw new AuthenticationError('Sign in again to delete this account');
