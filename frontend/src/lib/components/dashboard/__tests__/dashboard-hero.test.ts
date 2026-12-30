@@ -152,7 +152,7 @@ describe('DashboardHero', () => {
 		const spend = periodSpendIn(
 			{
 				summaries: [fuelSummary('own', 100)],
-				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+				shared: [{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }]
 			},
 			'USD'
 		);
@@ -173,8 +173,8 @@ describe('DashboardHero', () => {
 			{
 				summaries: [fuelSummary('own', 100)],
 				shared: [
-					{ currency: 'USD', summary: fuelSummary('van', 7) },
-					{ currency: 'JPY', summary: fuelSummary('kei', 5000) }
+					{ vehicleId: 'van', currency: 'USD', summary: fuelSummary('van', 7) },
+					{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }
 				]
 			},
 			'USD'
@@ -195,7 +195,7 @@ describe('DashboardHero', () => {
 		const spend = periodSpendIn(
 			{
 				summaries: [fuelSummary('own', 100)],
-				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+				shared: [{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }]
 			},
 			'USD'
 		);

@@ -1,7 +1,7 @@
 import { m } from '#lib/paraglide/messages.js';
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from '#lib/constants/expense-categories.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
-import type { ExpenseSummary } from '#lib/types/index.ts';
+import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 import {
 	bucketAmounts,
@@ -72,8 +72,17 @@ export function periodStartSeconds(period: TimePeriod, now: number): number {
 }
 
 export interface SharedSummary {
+	vehicleId: string;
 	currency: string | undefined;
 	summary: ExpenseSummary;
+}
+
+export function ownerCurrencyMoved(
+	shared: Pick<Vehicle, 'id' | 'ownerCurrency'>[],
+	rows: SharedSummary[]
+): boolean {
+	const listed = new Map(shared.map(v => [v.id, v.ownerCurrency]));
+	return rows.some(row => row.currency !== listed.get(row.vehicleId));
 }
 
 export interface PeriodData {

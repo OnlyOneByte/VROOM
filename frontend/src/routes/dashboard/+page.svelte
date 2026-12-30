@@ -24,8 +24,10 @@
 	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
+		ownerCurrencyMoved,
 		sharedSummaries,
-		type PeriodData
+		type PeriodData,
+		type SharedSummary
 	} from '#lib/components/dashboard/period-spend.ts';
 	import {
 		attentionItems,
@@ -357,6 +359,7 @@
 			const shared = loadedVehicles.filter(v => v.sharedAccess);
 			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
+			followOwnerCurrency(shared, sharedRows);
 			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
@@ -382,6 +385,16 @@
 		}
 	}
 
+	function followOwnerCurrency(listed: Vehicle[], rows: SharedSummary[]) {
+		if (!ownerCurrencyMoved(listed, rows)) return;
+		vehicleApi.getVehicles({ includeShared: true }).then(
+			reloaded => {
+				vehicles = reloaded;
+			},
+			error => logLoadFailure(error, "Couldn't refresh your vehicles")
+		);
+	}
+
 	function logExpense(category?: string) {
 		const query: Record<string, string> = { returnTo: routes.dashboard };
 		if (category) query['category'] = category;
@@ -401,11 +414,13 @@
 		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
+		const shared = sharedVehicles;
 		try {
-			const data = await loadPeriodSpend(next, sharedVehicles);
+			const data = await loadPeriodSpend(next, shared);
 			if (isCurrent()) {
 				periodData = data;
 				shownPeriod = next;
+				followOwnerCurrency(shared, data.shared);
 			}
 		} catch (error) {
 			if (!isCurrent()) return;
