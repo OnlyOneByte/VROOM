@@ -607,17 +607,17 @@ TAG=0.2.0    # the backend tag your stack runs
   : "${LITESTREAM_ENDPOINT:?set LITESTREAM_ENDPOINT first}"
   export LITESTREAM_ACCESS_KEY_ID LITESTREAM_SECRET_ACCESS_KEY LITESTREAM_BUCKET LITESTREAM_ENDPOINT
   dir=$(mktemp -d)
-  cid=
+  name="vroom-drill-$$"
   drill_cleanup() {
-    if [ -n "$cid" ]; then
-      docker rm -f "$cid" >/dev/null 2>&1
-      for _ in 1 2 3 4 5; do
-        left=$(docker ps -aq --filter "id=$cid") && [ -z "$left" ] && cid= && break
-        sleep 1
-      done
+    status=$?
+    set +e
+    if [ "$status" -ne 0 ]; then
+      umask 077
+      docker logs "$name" >"$dir.log" 2>&1 && echo "drill backend log: $dir.log" >&2 || rm -f "$dir.log"
     fi
-    if [ -n "$cid" ]; then
-      echo "warning: drill container $cid may still be running, so $dir was left in place" >&2
+    docker rm -f "$name" >/dev/null 2>&1
+    if docker inspect "$name" >/dev/null 2>&1; then
+      echo "warning: drill container $name may still be running, so $dir was left in place" >&2
     else
       rm -rf "$dir"
     fi
@@ -627,9 +627,13 @@ TAG=0.2.0    # the backend tag your stack runs
     -v "$dir:/out" -e LITESTREAM_ACCESS_KEY_ID -e LITESTREAM_SECRET_ACCESS_KEY \
     -e LITESTREAM_BUCKET -e LITESTREAM_ENDPOINT litestream/litestream:0.3.13 \
     restore -o /out/vroom.db /data/vroom.db &&
-  cid=$(docker run -d --rm --name vroom-drill --user "$(id -u):$(id -g)" -e NODE_ENV=development \
-    -p 127.0.0.1:3091:3001 -v "$dir:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG)
-  sleep 10 && curl http://127.0.0.1:3091/health
+  docker run -d --name "$name" --user "$(id -u):$(id -g)" -e NODE_ENV=development \
+    -p 127.0.0.1:3091:3001 -v "$dir:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG &&
+  for try in 1 2 3 4 5 6; do
+    sleep 5
+    curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3091/health && break
+    [ "$try" -lt 6 ] || exit 1
+  done
 )
 ```
 
@@ -637,15 +641,18 @@ Set the four `LITESTREAM_*` values in your shell first, from a password manager 
 `read -rs NAME`, never as literals typed into the command; the snippet stops if any is unset or
 empty. Each `-e` flag passes just that one variable, so the encryption key and the other secrets in
 `.env` stay out of the container that holds the backup copy. The restored copy goes into a new,
-empty directory that `mktemp -d` makes for this run. When the subshell ends, whether the drill
-passed, the restore failed or `/health` didn't answer, the `trap` first runs `docker rm -f` on the
-drill backend by the id its `docker run` recorded, then removes the directory. If Docker can't
-confirm that container is gone, the `trap` prints a warning naming the directory and leaves it in
-place. The drill backend doesn't start if the restore fails.
+empty directory that `mktemp -d` makes for this run. The drill backend's container name is picked
+before anything starts, so the `trap` can find it even if you stop the drill while it starts. When
+the subshell ends, whether the drill passed, the restore failed or `/health` didn't answer, the
+`trap` runs `docker rm -f` on that container, then removes the directory. If Docker still lists
+the container afterwards, the `trap` prints a warning naming the container and the directory, and
+leaves the directory in place. When the drill fails, the `trap` first saves the drill backend's log
+next to the directory and prints its path. The drill backend doesn't start if the restore fails.
 
-A `200` from `/health` means the restored file opens and migrates. To check the data itself, add
-`sqlite3 "$dir/vroom.db" 'select count(*) from expenses'` after the `curl` line and compare
-its count with the live instance. The drill backend is published on loopback only and never on the live port.
+The drill asks `/health` six times, five seconds apart, waits at most ten seconds for each answer,
+and fails if none of them is a `200`. A `200` from `/health` means the restored file opens and
+migrates. To check the data itself, add `sqlite3 "$dir/vroom.db" 'select count(*) from expenses'`
+after the `done` line and compare its count with the live instance. The drill backend is published on loopback only and never on the live port.
 
 Both containers run as your own user, so the backend can write the restored file and its `-wal`
 and `-shm` files. The drill backend gets no `.env`: without the encryption key it can't decrypt
@@ -1161,14 +1168,14 @@ or a home server you share:
 - **First drill, once, on the real host:** run the [restore drill](#restore-drill) before anyone
   else signs in. It runs both containers as your own user (`--user`), and this is what proves your
   host's file permissions let the backend open a restored file; it hasn't been tested on every
-  host. The first time, paste the lines one at a time and leave `--rm` off the second
-  `docker run`, so a backend that fails at start stays around to read:
+  host. The first time, paste the lines one at a time:
   - a failed restore (the first `docker run`) prints its error in the terminal;
-  - if `/health` doesn't answer `200`, run `docker logs vroom-drill`. A permissions error there
-    usually means the `drill` folder or its files aren't owned by the user you ran it as. On
-    SELinux hosts (Fedora, RHEL), add `:Z` to each `-v` mount (`:ro,Z` on the `litestream.yml`
-    one);
-  - clean up with `docker rm -f vroom-drill && rm -rf drill`.
+  - if `/health` doesn't answer `200`, read the drill backend's log at the path the drill prints
+    (`drill backend log: ...`). A permissions error there usually means the drill directory or its
+    files aren't owned by the user you ran it as. On SELinux hosts (Fedora, RHEL), add `:Z` to
+    each `-v` mount (`:ro,Z` on the `litestream.yml` one). Remove the log once you've read it;
+  - if the drill warns that it left its directory in place, remove the container it names with
+    `docker rm -f`, then that directory and its `.log` file with `rm -rf`.
 - **Legal pages:** fill in `frontend/src/routes/privacypolicy` and `termsofservice` with who runs
   the server, how to reach you, what is stored and for how long, the services involved (your host,
   Cloudflare, your backup bucket, the sign-in providers) and the community stats opt-in. Google's

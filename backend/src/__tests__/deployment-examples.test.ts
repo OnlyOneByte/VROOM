@@ -488,19 +488,45 @@ describe('the Litestream example', () => {
     expect(lines.at(-2)).toBe(')');
   });
 
-  test('the restore drill removes its recorded backend container before its directory', () => {
+  test('the restore drill names its backend container before starting anything', () => {
     const block = drillBlock();
-    expect(block).toMatch(/^ {2}cid=\$\(docker run -d /m);
+    const naming = block.search(/^ {2}name="vroom-drill-\$\$"$/m);
+    expect(naming).toBeGreaterThan(-1);
+    expect(naming).toBeLessThan(block.indexOf('trap drill_cleanup EXIT'));
+    expect(naming).toBeLessThan(block.indexOf('docker run'));
+    expect(block).toMatch(/^ {2}docker run -d --name "\$name" /m);
     expect(block).not.toContain('docker stop');
+  });
 
+  test('the restore drill keeps its directory unless its backend container is confirmed gone', () => {
+    const block = drillBlock();
     const cleanup = block.slice(
       block.indexOf('drill_cleanup() {'),
       block.indexOf('trap drill_cleanup EXIT')
     );
-    const removeContainer = cleanup.indexOf('docker rm -f "$cid"');
-    expect(removeContainer).toBeGreaterThan(-1);
-    expect(cleanup.indexOf('rm -rf "$dir"')).toBeGreaterThan(removeContainer);
-    expect(cleanup).toContain('$dir was left in place');
+    const steps = [
+      'status=$?',
+      'set +e',
+      'docker logs "$name" >"$dir.log"',
+      'docker rm -f "$name"',
+      'if docker inspect "$name" >/dev/null 2>&1; then',
+      '$dir was left in place',
+      'else',
+      'rm -rf "$dir"',
+    ].map((step) => cleanup.indexOf(step));
+    expect(steps).not.toContain(-1);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(cleanup.split('rm -rf')).toHaveLength(2);
+  });
+
+  test('the restore drill fails on an unhealthy or silent /health within a bounded number of tries', () => {
+    const block = drillBlock();
+    const probe = block.slice(block.indexOf('for try in'), block.lastIndexOf('done'));
+    expect(block).toMatch(/backend:\$TAG &&\n {2}for try in 1 2 3 4 5 6; do\n/);
+    expect(probe).toContain(
+      'curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3091/health && break'
+    );
+    expect(probe).toContain('[ "$try" -lt 6 ] || exit 1');
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
