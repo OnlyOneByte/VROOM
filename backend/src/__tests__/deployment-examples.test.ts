@@ -479,14 +479,84 @@ describe('the Litestream example', () => {
     const lines = drillBlock()
       .split('\n')
       .map((line) => line.trim());
-    expect(lines.slice(2, 10)).toEqual([
+    expect(lines.slice(2, 8)).toEqual([
       '(',
       ...names.map((name) => `: "\${${name}:?set ${name} first}"`),
       `export ${names.join(' ')}`,
-      'dir=$(mktemp -d)',
-      `trap 'rm -rf "$dir"' EXIT`,
     ]);
     expect(lines.at(-2)).toBe(')');
+  });
+
+  test('the restore drill names its backend container after its own temp directory before starting it', () => {
+    const block = drillBlock();
+    const lines = block.split('\n').map((line) => line.trim());
+    const setup = lines.indexOf('dir=$(mktemp -d) || exit 1');
+    expect(setup).toBe(8);
+    expect(lines.slice(setup, setup + 3)).toEqual([
+      'dir=$(mktemp -d) || exit 1',
+      `log=$(mktemp "\${TMPDIR:-/tmp}/vroom-drill-log.XXXXXX") || exit 1`,
+      'name="vroom-drill-$(basename "$dir")"',
+    ]);
+    const naming = block.indexOf('name="vroom-drill-$(basename "$dir")"');
+    expect(naming).toBeLessThan(block.indexOf('trap '));
+    expect(naming).toBeLessThan(block.indexOf('docker run'));
+    expect(block).toMatch(/^ {2}docker run -d --name "\$name" /m);
+    expect(block).not.toContain('$$');
+    expect(block).not.toContain('docker stop');
+  });
+
+  test('the restore drill writes only to the paths it reserved and checked', () => {
+    const block = drillBlock();
+    const reserved = block.indexOf('|| exit 1\n  name=');
+    expect(reserved).toBeGreaterThan(-1);
+    expect(reserved).toBeLessThan(block.indexOf('drill_cleanup() {'));
+    expect(reserved).toBeLessThan(block.indexOf('trap '));
+    const targets = [...block.matchAll(/\d*>(?!&)\s*("[^"]*"|[^\s;)]+)/g)].map((match) => match[1]);
+    expect(new Set(targets)).toEqual(new Set(['"$log"', '/dev/null']));
+    expect(block).not.toContain('$dir.log');
+    expect(block.match(/rm -rf/g)).toHaveLength(1);
+  });
+
+  test('the restore drill keeps its directory unless Docker confirms its backend container is gone', () => {
+    const block = drillBlock();
+    expect(block).toMatch(/^ {2}trap 'drill_cleanup "\$\?"' EXIT$/m);
+    const trap = block.indexOf("trap 'drill_cleanup");
+    expect(trap).toBeLessThan(block.indexOf('docker run'));
+    expect(trap).toBeLessThan(block.indexOf('for try in'));
+    expect(block).toMatch(/^ {2}trap 'drill_cleanup "\$\?"' EXIT\n {2}docker run --rm /m);
+    const body = block
+      .slice(block.indexOf('drill_cleanup() {'), block.indexOf("trap 'drill_cleanup"))
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    expect(body).toEqual([
+      'drill_cleanup() {',
+      'set +e',
+      'status=$1',
+      'if [ "$status" -ne 0 ]; then',
+      'docker logs "$name" >"$log" 2>&1',
+      'echo "drill backend log: $log" >&2',
+      'else',
+      'rm -f "$log"',
+      'fi',
+      'docker rm -f "$name" >/dev/null 2>&1',
+      `if listed=$(docker ps -a --filter "name=^\${name}$" --format '{{.Names}}') && [ -z "$listed" ]; then`,
+      'rm -rf "$dir"',
+      'else',
+      'echo "warning: Docker did not confirm drill container $name is gone, so $dir was left in place" >&2',
+      'fi',
+      '}',
+    ]);
+  });
+
+  test('the restore drill fails on an unhealthy or silent /health within a bounded number of tries', () => {
+    const block = drillBlock();
+    const probe = block.slice(block.indexOf('for try in'), block.lastIndexOf('done'));
+    expect(block).toMatch(/backend:\$TAG &&\n {2}for try in 1 2 3 4 5 6; do\n/);
+    expect(probe).toContain(
+      'curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3091/health && break'
+    );
+    expect(probe).toContain('[ "$try" -lt 6 ] || exit 1');
   });
 
   test('the restore drill runs the Litestream image the add-on pins', () => {
