@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { appContext } from '../../../app-context';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
   openServerApp,
@@ -6,6 +7,7 @@ import {
   type ServerApp,
 } from '../../../test-helpers/postgres-server-app';
 import { positionalPlaceholders, type SqlParam } from '../../../test-helpers/test-sql';
+import { completeAcceptance, planAcceptance } from '../../transfers/accept';
 import { purgeAccount } from '../deletion-purge';
 
 const TIMEOUT_MS = 30_000;
@@ -22,6 +24,35 @@ const OFFER =
   "insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at) values (?, ?, 'Camry', ?, ?, 'pending', false, floor(extract(epoch from clock_timestamp()))::bigint + 86400)";
 
 const ACCEPTED_BEHIND_THE_ROUTE = `with offer as (insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at, decided_at) values (?, ?, 'Camry', ?, ?, 'accepted', false, floor(extract(epoch from clock_timestamp()))::bigint + 86400, floor(extract(epoch from clock_timestamp()))::bigint) returning vehicle_id), moved as (update vehicles set user_id = ? where id in (select vehicle_id from offer) returning id), dropped as (delete from vehicle_shares where vehicle_id in (select id from moved) and shared_with_id = ? returning id) update vehicle_shares set owner_id = ? where vehicle_id in (select id from moved) and shared_with_id <> ?`;
+
+const ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS =
+  /^with "locked_0" as \(select 1 from "vehicles" where "vehicles"\."user_id" = \$1 order by "vehicles"\."id" for update\), .*"locked_\d+" as \(select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\), .*"locked_\d+" as \(select 1 from "sessions" where "sessions"\."user_id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/s;
+
+const SIGN_OUT_LOCKS_ACCOUNT_ROWS =
+  /^with "locked_0" as \(select 1 from "users" where "users"\."id" = \$1 for key share\), "locked_1" as \(select 1 from "users" where "users"\."id" = \$2 and \(select count\(\*\) from "locked_0"\) >= 0 for key share\) select /;
+
+const SIGN_OUT_ENDS_SESSIONS =
+  /^delete from "sessions" where "sessions"\."user_id" = \$1 returning /;
+
+const SELF_SCHEDULE_LOCKS_ACCOUNT_ROW =
+  /^with "locked_0" as \(select 1 from \(select pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)\) as held for no key update\), "locked_1" as \(select 1 from "users" where "users"\."id" = \$2 and \(select count\(\*\) from "locked_0"\) >= 0 for no key update\) select /;
+
+const SELF_SCHEDULE_WRITES =
+  /^with s as \(select 1 from "sessions" where "sessions"\."id" = \$1\), r as \(update "users" set "deletion_requested_at" = /;
+
+const ACCEPT_LOCKS_RECIPIENT =
+  /^with "locked_0" as \(select 1 from user_preferences where user_id in \(\$1, \$2\) for key share\), .*"locked_\d+" as \(select 1 from users where id = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for share\) select /s;
+
+const ACCEPT_MOVES =
+  /^with acc as \(update vehicle_transfers set status = 'accepted', decided_at = /;
+
+const PURGE_LOCKS_SHARES =
+  /^with "locked_0" as \(select 1 from "vehicle_shares" where \("vehicle_shares"\."owner_id" = \$1 or "vehicle_shares"\."shared_with_id" = \$2\) order by "vehicle_shares"\."id" for share\) select /;
+
+const PURGE_LOCKS_SESSIONS =
+  /^with "locked_0" as \(select 1 from "sessions" where "sessions"\."user_id" = \$1 order by "sessions"\."id" for update\) select /;
+
+const HANDS_OVER_BEHIND_THE_ROUTE = /^with offer as \(insert into vehicle_transfers /;
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
@@ -97,7 +128,12 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     async function account(role: 'member' | 'admin' = 'member'): Promise<Account> {
       const id = `two-conn-hand-over-${++serial}`;
-      return { id, email: `${id}@vroom.test`, request: await server.signIn(id, role) };
+      const request = await server.signIn(id, role);
+      await server.query('update sessions set last_seen_at = ? where user_id = ?', [
+        nowSecond(),
+        id,
+      ]);
+      return { id, email: `${id}@vroom.test`, request };
     }
 
     async function deleter(): Promise<Account> {
@@ -188,16 +224,28 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return held;
     }
 
-    async function untilWaiter(request: Watched, blocker: number): Promise<number> {
+    async function untilWaiter(
+      request: Watched,
+      blocker: number,
+      statement: RegExp
+    ): Promise<number> {
       const deadline = performance.now() + BLOCKED_WITHIN_MS;
+      const seen = new Set<string>();
       for (;;) {
-        const [row] = await server.query<{ pid: number }>(
-          'select pid from pg_stat_activity where datname = current_database() and ?::int = any(pg_blocking_pids(pid)) limit 1',
+        const waiters = await server.query<{ pid: number; query: string }>(
+          'select pid, query from pg_stat_activity where datname = current_database() and ?::int = any(pg_blocking_pids(pid))',
           [blocker]
         );
-        if (row) return Number(row.pid);
-        if (request.settled) throw new Error('It finished without waiting on the lock');
-        if (performance.now() > deadline) throw new Error('It never waited on the lock');
+        const waiter = waiters.find((row) => statement.test(row.query.trimStart()));
+        if (waiter) return Number(waiter.pid);
+        for (const row of waiters) seen.add(row.query.slice(0, 200));
+        const others = [...seen].join(' | ') || 'none';
+        if (request.settled) {
+          throw new Error(`It finished without waiting on the lock; waiting: ${others}`);
+        }
+        if (performance.now() > deadline) {
+          throw new Error(`It never waited on the lock; waiting: ${others}`);
+        }
       }
     }
 
@@ -261,9 +309,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const scheduled = scheduleByAdmin(caller, target);
           let signedOut: Promise<string> | undefined;
           try {
-            const schedulePid = await untilWaiter(watched(scheduled), pause.pid);
+            const schedulePid = await untilWaiter(
+              watched(scheduled),
+              pause.pid,
+              ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS
+            );
             signedOut = signOutEverywhere(target, caller);
-            await untilWaiter(watched(signedOut), schedulePid);
+            await untilWaiter(watched(signedOut), schedulePid, SIGN_OUT_LOCKS_ACCOUNT_ROWS);
           } finally {
             await pause.release();
           }
@@ -289,9 +341,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const signedOut = signOutEverywhere(target, caller);
           let scheduled: Promise<string> | undefined;
           try {
-            const signOutPid = await untilWaiter(watched(signedOut), pause.pid);
+            const signOutPid = await untilWaiter(
+              watched(signedOut),
+              pause.pid,
+              SIGN_OUT_ENDS_SESSIONS
+            );
             scheduled = scheduleByAdmin(caller, target);
-            await untilWaiter(watched(scheduled), signOutPid);
+            await untilWaiter(watched(scheduled), signOutPid, ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS);
           } finally {
             await pause.release();
           }
@@ -308,11 +364,21 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     describe('accepting a hand-over against scheduling the recipient for deletion', () => {
       const schedules = {
-        admin: async (offer: Offered) => scheduleByAdmin(await deleter(), offer.to),
-        'self-service': async (offer: Offered) => scheduleOwn(offer.to),
+        admin: {
+          schedule: async (offer: Offered) => scheduleByAdmin(await deleter(), offer.to),
+          endingSessions: ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS,
+          lockingAccount: ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS,
+        },
+        'self-service': {
+          schedule: async (offer: Offered) => scheduleOwn(offer.to),
+          endingSessions: SELF_SCHEDULE_WRITES,
+          lockingAccount: SELF_SCHEDULE_LOCKS_ACCOUNT_ROW,
+        },
       };
 
-      for (const [path, schedule] of Object.entries(schedules)) {
+      for (const [path, { schedule, endingSessions, lockingAccount }] of Object.entries(
+        schedules
+      )) {
         test(
           `a ${path} schedule that holds the account row makes the acceptance wait, which is then refused with account_pending_deletion`,
           async () => {
@@ -323,9 +389,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             const scheduled = schedule(offer);
             let accepted: Promise<string> | undefined;
             try {
-              const schedulePid = await untilWaiter(watched(scheduled), pause.pid);
+              const schedulePid = await untilWaiter(watched(scheduled), pause.pid, endingSessions);
               accepted = accept(offer);
-              await untilWaiter(watched(accepted), schedulePid);
+              await untilWaiter(watched(accepted), schedulePid, ACCEPT_LOCKS_RECIPIENT);
             } finally {
               await pause.release();
             }
@@ -348,9 +414,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             const accepted = accept(offer);
             let scheduled: Promise<string> | undefined;
             try {
-              const acceptPid = await untilWaiter(watched(accepted), pause.pid);
+              const acceptPid = await untilWaiter(watched(accepted), pause.pid, ACCEPT_MOVES);
               scheduled = schedule(offer);
-              await untilWaiter(watched(scheduled), acceptPid);
+              await untilWaiter(watched(scheduled), acceptPid, lockingAccount);
             } finally {
               await pause.release();
             }
@@ -375,9 +441,13 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const accepted = accept(offer);
           let purge: Promise<string> | undefined;
           try {
-            const acceptPid = await untilWaiter(watched(accepted), grace.pid);
+            const acceptPid = await untilWaiter(
+              watched(accepted),
+              grace.pid,
+              ACCEPT_LOCKS_RECIPIENT
+            );
             purge = purgeAccount(offer.to.id);
-            await untilWaiter(watched(purge), acceptPid);
+            await untilWaiter(watched(purge), acceptPid, PURGE_LOCKS_SHARES);
           } finally {
             await grace.release();
           }
@@ -401,7 +471,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const purge = purgeAccount(offer.to.id);
           let accepted = '';
           try {
-            await untilWaiter(watched(purge), pause.pid);
+            await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
             accepted = await accept(offer);
           } finally {
             await pause.release();
@@ -410,6 +480,36 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           expect(accepted).toBe('409 account_pending_deletion');
           expect(await purge).toBe('purged');
           expect(await ownerOf(offer.car)).toBe(offer.from.id);
+        },
+        TIMEOUT_MS
+      );
+
+      test(
+        'an acceptance planned before the grace ended whose move runs after the purge won is refused and leaves the car with its sender',
+        async () => {
+          const offer = await offered();
+          const db = appContext().asyncDb;
+          const plan = await planAcceptance(db, offer.transfer, offer.to.id);
+          await server.query(GRACE_OVER, graceOver(offer.to.id));
+          const deadlocksBefore = await server.deadlocks();
+          const pause = await holding('select 1 from sessions where user_id = ? for update', [
+            offer.to.id,
+          ]);
+          const purge = purgeAccount(offer.to.id);
+          try {
+            await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
+          } finally {
+            await pause.release();
+          }
+          expect(await purge).toBe('purged');
+
+          await expect(completeAcceptance(db, plan, offer.to.id)).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'ConflictError',
+          });
+          expect(await ownerOf(offer.car)).toBe(offer.from.id);
+          expect(await deletedRows(offer.to.id)).toHaveLength(1);
+          expect(await server.deadlocks()).toBe(deadlocksBefore);
         },
         TIMEOUT_MS
       );
@@ -439,7 +539,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           let purge: Promise<string> | undefined;
           try {
             purge = purgeAccount(to.id);
-            await untilWaiter(watched(purge), handing.pid);
+            await untilWaiter(watched(purge), handing.pid, PURGE_LOCKS_SHARES);
           } finally {
             await handing.release();
           }
@@ -465,9 +565,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const purge = purgeAccount(to.id);
           let handing: Hold | undefined;
           try {
-            const purgePid = await untilWaiter(watched(purge), pause.pid);
+            const purgePid = await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
             handing = await starting(ACCEPTED_BEHIND_THE_ROUTE, handOver);
-            await untilWaiter(watched(handing.ran), purgePid);
+            await untilWaiter(watched(handing.ran), purgePid, HANDS_OVER_BEHIND_THE_ROUTE);
           } finally {
             await pause.release();
           }

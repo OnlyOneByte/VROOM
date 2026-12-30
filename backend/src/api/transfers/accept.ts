@@ -326,12 +326,16 @@ function moveCar(m: Move, gate: SQL): SQL {
 
 const CHANGED = 'This offer changed in the meantime. Reload and try again.';
 
-async function refusalOfMove(db: AppHandle, to: string): Promise<Error> {
+function refusalOfMove(pending: unknown): Error {
+  return truthy(pending) ? new AccountPendingDeletionError() : new ConflictError(CHANGED);
+}
+
+async function pendingInTransaction(tx: AppHandle, to: string): Promise<unknown> {
   const [row] = await rawAll<{ pending: unknown }>(
-    db,
+    tx,
     sql`select ${flag(pendingDeletionOf(to))} as pending`
   );
-  return truthy(row?.pending) ? new AccountPendingDeletionError() : new ConflictError(CHANGED);
+  return row?.pending;
 }
 
 function rowsReadByMove(
@@ -376,17 +380,17 @@ async function runMove(db: AppHandle, m: Move): Promise<PhotoRef[]> {
     const ctes = gatedWrites(m, moved).map(
       (write, i) => sql`${sql.identifier(`w${i}`)} as (${write} returning 1)`
     );
-    const [row] = await writeUnderLocks<{ moved: unknown; refs: unknown }>(
+    const [row] = await writeUnderLocks<{ moved: unknown; refs: unknown; pending: unknown }>(
       db,
       moveLocks(m),
-      sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved, ${refs} as refs from moved`
+      sql`with acc as (${acceptOffer(m)} returning id), moved as (${moveCar(m, sql`exists (select 1 from acc)`)} returning id), ${sql.join(ctes, sql`, `)} select count(*) as moved, ${refs} as refs, ${flag(pendingDeletionOf(m.to))} as pending from moved`
     );
-    if (Number(row?.moved) !== 1) throw await refusalOfMove(db, m.to);
+    if (Number(row?.moved) !== 1) throw refusalOfMove(row?.pending);
     return refsOf(row?.refs);
   }
   return db.transaction(async (tx) => {
     const accepted = await rawAll(tx, sql`${acceptOffer(m)} returning id`);
-    if (accepted.length !== 1) throw await refusalOfMove(tx, m.to);
+    if (accepted.length !== 1) throw refusalOfMove(await pendingInTransaction(tx, m.to));
     const moved = await rawAll(tx, sql`${moveCar(m, sql`1 = 1`)} returning id`);
     if (moved.length !== 1) throw new ConflictError(CHANGED);
     const [leaving] = m.doomed

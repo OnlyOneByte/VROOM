@@ -16,7 +16,7 @@ import { shareCar } from '../../../test-helpers/members';
 import { seedVehicle } from '../../../test-helpers/seed';
 import { completeAcceptance, planAcceptance } from '../../transfers/accept';
 import { scheduleDeletionByAdmin } from '../admin-deletion';
-import { scheduleDeletion } from '../deletion';
+import { clearDeletion, scheduleDeletion } from '../deletion';
 import { purgeAccount, purgeDueDeletions } from '../deletion-purge';
 
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
@@ -137,6 +137,37 @@ describe('accepting a hand-over onto an account with a pending deletion', () => 
     expect(await unmoved(id)).toEqual([ctx.user.id, 'pending']);
   });
 
+  test.skipIf(!ON_POSTGRES)(
+    'on Postgres the refusal names the pending deletion the locked write saw, even when the deletion is cancelled before the answer',
+    async () => {
+      const id = await offer();
+      const db = appContext().asyncDb;
+      const plan = await planAcceptance(db, id, member.id);
+      await scheduleDeletion({ id: member.id, sessionId: await sessionIdOf(member.id) });
+      const write = rowLocks.writeUnderLocks;
+      const cancelledAfterTheWrite = spyOn(rowLocks, 'writeUnderLocks').mockImplementation(
+        async (...args: Parameters<typeof write>) => {
+          const rows = await write(...args);
+          await clearDeletion(db, member.id);
+          return rows as never;
+        }
+      );
+      try {
+        await expect(completeAcceptance(db, plan, 'Sam')).rejects.toMatchObject({
+          statusCode: 409,
+          code: 'account_pending_deletion',
+        });
+        expect(cancelledAfterTheWrite).toHaveBeenCalledTimes(1);
+      } finally {
+        cancelledAfterTheWrite.mockRestore();
+      }
+      expect(
+        await ctx.sql.get('SELECT deletion_due_at AS due FROM users WHERE id = ?', [member.id])
+      ).toEqual({ due: null });
+      expect(await unmoved(id)).toEqual([ctx.user.id, 'pending']);
+    }
+  );
+
   test('an offer that changed for another reason keeps its old refusal', async () => {
     const id = await offer();
     const db = appContext().asyncDb;
@@ -199,6 +230,22 @@ describe('the purge and a car handed to the leaver', () => {
 
     expect(await purgeAccount(member.id, new Date((decided + WEEK_SECONDS) * 1000))).toBe('shared');
     expect(await ownerOf(car)).toBe(member.id);
+  });
+
+  test('an acceptance planned before the purge whose move runs after it is refused and leaves the car with its sender', async () => {
+    const id = await offer();
+    const db = appContext().asyncDb;
+    const plan = await planAcceptance(db, id, member.id);
+    const requested = Math.floor(Date.now() / 1000) - WEEK_SECONDS - 60;
+    await graceFrom(member.id, requested);
+
+    expect(await purgeAccount(member.id)).toBe('purged');
+    await expect(completeAcceptance(db, plan, 'Sam')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'ConflictError',
+    });
+    expect(await ownerOf(car)).toBe(ctx.user.id);
+    expect(await auditsAbout(member.id)).toEqual(['account.deleted']);
   });
 
   test('a car accepted before grace start is purged with the account as before', async () => {

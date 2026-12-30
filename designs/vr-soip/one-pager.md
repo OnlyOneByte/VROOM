@@ -57,8 +57,11 @@ The shared order is: per-user advisory lock (`lockAccountMoney(target)`) → `us
     for the first to commit.
   - The `acceptOffer` UPDATE gains `and not pendingDeletionOf(to_user_id)`. It is evaluated after the
     lock, so a schedule that committed while the accept waited is seen.
-  - When the move affects 0 rows, one reread chooses between the 409 `account_pending_deletion` and
-    the existing 409 "offer changed". This reread runs only on the refusal path.
+  - When the move affects 0 rows, the 409 `account_pending_deletion` or the existing 409 "offer
+    changed" is chosen from a pending-deletion flag that the move statement itself returns. On
+    Postgres that flag shares the write's snapshot, taken while `users(to)` is held, so the answer
+    describes the state that refused the move even if a sign-in clears the deletion before the
+    response. SQLite rereads inside the same write transaction.
 - Neither schedule path changes. Schedule-first is caught by the predicate, and accept-first commits
   the move before the schedule reads.
 
@@ -125,6 +128,22 @@ while the purge holds the leaver's share rows, and the purge's FK cascade reache
 preferences rows. This needs a request whose 7-day grace ends between the accept's plan and its
 lock. It will be filed as a follow-up and not engineered here.
 
+## Rows the previous code wrote (AC3 scope)
+
+The purge predicate reads `decided_at`, which the accept stamps with the time it planned the move,
+not the time the move committed. With this change that gap is harmless: an accept onto an account
+with a pending deletion is refused under the `users(to)` lock, so every acceptance written by this
+code committed before the schedule did, and `decided_at >= deletion_requested_at` only catches the
+same-second ties, on the safe side.
+
+Code from before this change could still commit a move after the schedule with an earlier
+`decided_at` (planned at 100, scheduled at 101, moved at 102). Those rows carry no move time, so no
+predicate can tell them apart from a car accepted just before the schedule. Covering them would mean
+refusing the purge for cars accepted some margin before the schedule, which changes the purge for
+accounts this ticket doesn't touch (AC4). Dev's purge deletes those cars today, so this isn't a
+regression. Only accounts already pending at upgrade can hold such a row, and their grace ends within
+7 days of the upgrade. It is left out of scope and filed as a follow-up.
+
 ## Decisions
 
 | Decision | Door | Cost to reverse | Closes off |
@@ -135,3 +154,5 @@ lock. It will be filed as a follow-up and not engineered here.
 | Purge treats a car accepted at or after grace start as `shared`, with `>=` (ties refuse) | two-way | Drop one OR clause | nothing; fails safe |
 | sessions/end Postgres budget 9 → 11, measured count, debt entry kept on #3545 | two-way | Edit two JSON values | nothing |
 | "Normal refusal audit row" = existing `shared` outcome and log line, with no new audit row | two-way pending a TPM ruling | Adding an audit row later is additive | nothing |
+| Refusal code comes from the move statement's own snapshot, not a reread after commit | two-way | Swap the flag for a reread | nothing |
+| Rows written before this change by the old accept are out of AC3's scope | two-way | A later margin or a move timestamp column can cover them | nothing; dev already deletes these cars |
