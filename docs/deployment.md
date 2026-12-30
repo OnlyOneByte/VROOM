@@ -774,6 +774,12 @@ The Portainer stack bundles Tugtainer, which does the same hourly for labelled c
 It runs on a network of its own (`tugtainer-network`), apart from the backend, frontend and tunnel,
 and keeps its outbound access for image pulls.
 
+Run one backend instance per database while you upgrade: stop the old backend before the new one
+starts, and never run two side by side or as a rolling upgrade, because each would run its scheduled
+Google Sheets syncs against the same database and those can collide. `docker compose up -d` already
+stops the old container before it starts the new one; with
+[several backend instances](#several-backend-instances), stop all of them, then start one.
+
 #### Upgrading to 0.1.0
 
 - **The backend port is published on `127.0.0.1` only.** A browser that called the backend at
