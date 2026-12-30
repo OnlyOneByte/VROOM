@@ -232,6 +232,31 @@ describe('the purge and a car handed to the leaver', () => {
     expect(await ownerOf(car)).toBe(member.id);
   });
 
+  test('a legacy-shaped accepted row with no decision time is kept: the purge refuses as shared', async () => {
+    const { id, decided } = await handedOver();
+    await ctx.sql.run('UPDATE vehicle_transfers SET decided_at = NULL WHERE id = ?', [id]);
+    await graceFrom(member.id, decided + 60);
+    const auditsBefore = await auditsAbout(member.id);
+
+    expect(await purgeAccount(member.id, new Date((decided + 60 + WEEK_SECONDS) * 1000))).toBe(
+      'shared'
+    );
+    expect(await ownerOf(car)).toBe(member.id);
+    expect(await auditsAbout(member.id)).toEqual(auditsBefore);
+  });
+
+  test('an account whose grace start is unknown keeps a car handed to it: the purge refuses as shared', async () => {
+    const { decided } = await handedOver();
+    const due = decided + WEEK_SECONDS;
+    await ctx.sql.run(
+      'UPDATE users SET deletion_requested_at = NULL, deletion_due_at = ? WHERE id = ?',
+      [due, member.id]
+    );
+
+    expect(await purgeAccount(member.id, new Date(due * 1000))).toBe('shared');
+    expect(await ownerOf(car)).toBe(member.id);
+  });
+
   test('an acceptance planned before the purge whose move runs after it is refused and leaves the car with its sender', async () => {
     const id = await offer();
     const db = appContext().asyncDb;

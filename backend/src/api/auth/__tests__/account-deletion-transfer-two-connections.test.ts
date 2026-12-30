@@ -1,5 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { appContext } from '../../../app-context';
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ReservedSQL } from 'bun';
+import { sql } from 'drizzle-orm';
+import { appContext, createPostgresAppContext, installAppContext } from '../../../app-context';
+import { bunSqlConnection, openAsyncPostgres } from '../../../db/async-postgres';
+import { rawAll } from '../../../db/dialect';
 import { ACTIVE_DIALECT } from '../../../db/dialect/active';
 import {
   openServerApp,
@@ -13,6 +18,7 @@ import { purgeAccount } from '../deletion-purge';
 const TIMEOUT_MS = 30_000;
 const BLOCKED_WITHIN_MS = 10_000;
 const WEEK_SECONDS = 7 * 24 * 60 * 60;
+const APP_CONNECTIONS = 4;
 
 const GRACE_OVER =
   'update users set deletion_requested_at = ?, deletion_due_at = ? where id = ? returning id';
@@ -24,35 +30,6 @@ const OFFER =
   "insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at) values (?, ?, 'Camry', ?, ?, 'pending', false, floor(extract(epoch from clock_timestamp()))::bigint + 86400)";
 
 const ACCEPTED_BEHIND_THE_ROUTE = `with offer as (insert into vehicle_transfers (id, vehicle_id, vehicle_name, from_user_id, to_user_id, status, old_owner_stays, expires_at, decided_at) values (?, ?, 'Camry', ?, ?, 'accepted', false, floor(extract(epoch from clock_timestamp()))::bigint + 86400, floor(extract(epoch from clock_timestamp()))::bigint) returning vehicle_id), moved as (update vehicles set user_id = ? where id in (select vehicle_id from offer) returning id), dropped as (delete from vehicle_shares where vehicle_id in (select id from moved) and shared_with_id = ? returning id) update vehicle_shares set owner_id = ? where vehicle_id in (select id from moved) and shared_with_id <> ?`;
-
-const ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS =
-  /^with "locked_0" as \(select 1 from "vehicles" where "vehicles"\."user_id" = \$1 order by "vehicles"\."id" for update\), .*"locked_\d+" as \(select 1 from "users" where "users"\."id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\), .*"locked_\d+" as \(select 1 from "sessions" where "sessions"\."user_id" = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for update\)/s;
-
-const SIGN_OUT_LOCKS_ACCOUNT_ROWS =
-  /^with "locked_0" as \(select 1 from "users" where "users"\."id" = \$1 for key share\), "locked_1" as \(select 1 from "users" where "users"\."id" = \$2 and \(select count\(\*\) from "locked_0"\) >= 0 for key share\) select /;
-
-const SIGN_OUT_ENDS_SESSIONS =
-  /^delete from "sessions" where "sessions"\."user_id" = \$1 returning /;
-
-const SELF_SCHEDULE_LOCKS_ACCOUNT_ROW =
-  /^with "locked_0" as \(select 1 from \(select pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)\) as held for no key update\), "locked_1" as \(select 1 from "users" where "users"\."id" = \$2 and \(select count\(\*\) from "locked_0"\) >= 0 for no key update\) select /;
-
-const SELF_SCHEDULE_WRITES =
-  /^with s as \(select 1 from "sessions" where "sessions"\."id" = \$1\), r as \(update "users" set "deletion_requested_at" = /;
-
-const ACCEPT_LOCKS_RECIPIENT =
-  /^with "locked_0" as \(select 1 from user_preferences where user_id in \(\$1, \$2\) for key share\), .*"locked_\d+" as \(select 1 from users where id = \$\d+ and \(select count\(\*\) from "locked_\d+"\) >= 0 for share\) select /s;
-
-const ACCEPT_MOVES =
-  /^with acc as \(update vehicle_transfers set status = 'accepted', decided_at = /;
-
-const PURGE_LOCKS_SHARES =
-  /^with "locked_0" as \(select 1 from "vehicle_shares" where \("vehicle_shares"\."owner_id" = \$1 or "vehicle_shares"\."shared_with_id" = \$2\) order by "vehicle_shares"\."id" for share\) select /;
-
-const PURGE_LOCKS_SESSIONS =
-  /^with "locked_0" as \(select 1 from "sessions" where "sessions"\."user_id" = \$1 order by "sessions"\."id" for update\) select /;
-
-const HANDS_OVER_BEHIND_THE_ROUTE = /^with offer as \(insert into vehicle_transfers /;
 
 type Request = Awaited<ReturnType<ServerApp['signIn']>>;
 
@@ -107,15 +84,37 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
   () => {
     let server: ServerApp;
     let holders: InstanceType<typeof Bun.SQL>;
+    let appClient: InstanceType<typeof Bun.SQL>;
+    const appConnections: ReservedSQL[] = [];
+    const appPids: number[] = [];
     let serial = 0;
+
+    async function backendPid(connection: ReservedSQL): Promise<number> {
+      const [row] = (await connection.unsafe('select pg_backend_pid() as pid')) as {
+        pid: number;
+      }[];
+      return Number(row?.pid);
+    }
 
     beforeAll(async () => {
       server = await openServerApp();
       const [row] = await server.query<{ name: string }>('select current_database() as name');
-      holders = new Bun.SQL(databaseUrl(SERVER_URL ?? '', row?.name ?? ''), { max: 3 });
+      const url = databaseUrl(SERVER_URL ?? '', row?.name ?? '');
+      holders = new Bun.SQL(url, { max: 3 });
+      appClient = new Bun.SQL(url, { max: APP_CONNECTIONS });
+      for (let i = 0; i < APP_CONNECTIONS; i++) {
+        const connection = await appClient.reserve();
+        appConnections.push(connection);
+        appPids.push(await backendPid(connection));
+      }
+      installAppContext(
+        createPostgresAppContext(openAsyncPostgres(appConnections.map(bunSqlConnection)).db)
+      );
     }, TIMEOUT_MS);
 
     afterAll(async () => {
+      for (const connection of appConnections) connection.release();
+      await appClient?.close();
       await holders?.close();
       await server?.close();
     });
@@ -195,14 +194,14 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     async function starting(statement: string, params: readonly SqlParam[]): Promise<Hold> {
       const holder = await holders.reserve();
+      const pid = await backendPid(holder);
       await holder.unsafe('BEGIN');
-      const [row] = (await holder.unsafe('select pg_backend_pid() as pid')) as { pid: number }[];
       const ran = holder
         .unsafe(positionalPlaceholders(statement), [...params])
         .then(() => undefined);
       ran.catch(() => undefined);
       return {
-        pid: Number(row?.pid),
+        pid,
         ran,
         release: async () => {
           try {
@@ -224,29 +223,54 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
       return held;
     }
 
-    async function untilWaiter(
+    async function pollUntil<T>(
       request: Watched,
-      blocker: number,
-      statement: RegExp
-    ): Promise<number> {
+      probe: () => Promise<T | undefined>,
+      what: string
+    ): Promise<T> {
       const deadline = performance.now() + BLOCKED_WITHIN_MS;
-      const seen = new Set<string>();
       for (;;) {
-        const waiters = await server.query<{ pid: number; query: string }>(
-          'select pid, query from pg_stat_activity where datname = current_database() and ?::int = any(pg_blocking_pids(pid))',
-          [blocker]
-        );
-        const waiter = waiters.find((row) => statement.test(row.query.trimStart()));
-        if (waiter) return Number(waiter.pid);
-        for (const row of waiters) seen.add(row.query.slice(0, 200));
-        const others = [...seen].join(' | ') || 'none';
-        if (request.settled) {
-          throw new Error(`It finished without waiting on the lock; waiting: ${others}`);
-        }
-        if (performance.now() > deadline) {
-          throw new Error(`It never waited on the lock; waiting: ${others}`);
-        }
+        const found = await probe();
+        if (found !== undefined) return found;
+        if (request.settled) throw new Error(`${what}: it finished without waiting`);
+        if (performance.now() > deadline) throw new Error(`${what}: it never waited`);
       }
+    }
+
+    async function appConnectionsBlockedBy(blocker: number): Promise<number[]> {
+      const candidates = appPids.filter((pid) => pid !== blocker);
+      const rows = await server.query<{ pid: number }>(
+        `select pid from (values ${candidates.map(() => '(?::int)').join(', ')}) as app(pid) where ?::int = any(pg_blocking_pids(pid))`,
+        [...candidates, blocker]
+      );
+      return rows.map((row) => Number(row.pid));
+    }
+
+    function appConnectionBlockedBy(request: Watched, blocker: number): Promise<number> {
+      return pollUntil(
+        request,
+        async () => {
+          const waiting = await appConnectionsBlockedBy(blocker);
+          return waiting.length === 1 ? waiting[0] : undefined;
+        },
+        `No app connection waited behind backend ${blocker}`
+      );
+    }
+
+    async function blocks(blocker: number, waiter: number): Promise<boolean> {
+      const rows = await server.query<{ blocked: number }>(
+        'select 1 as blocked where ?::int = any(pg_blocking_pids(?::int))',
+        [blocker, waiter]
+      );
+      return rows.length === 1;
+    }
+
+    function blockedBehind(request: Watched, waiter: number, blocker: number): Promise<true> {
+      return pollUntil(
+        request,
+        async () => ((await blocks(blocker, waiter)) ? true : undefined),
+        `Backend ${waiter} never waited behind backend ${blocker}`
+      );
     }
 
     async function ownerOf(car: string): Promise<string | null> {
@@ -309,13 +333,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const scheduled = scheduleByAdmin(caller, target);
           let signedOut: Promise<string> | undefined;
           try {
-            const schedulePid = await untilWaiter(
-              watched(scheduled),
-              pause.pid,
-              ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS
-            );
+            const schedulePid = await appConnectionBlockedBy(watched(scheduled), pause.pid);
             signedOut = signOutEverywhere(target, caller);
-            await untilWaiter(watched(signedOut), schedulePid, SIGN_OUT_LOCKS_ACCOUNT_ROWS);
+            await appConnectionBlockedBy(watched(signedOut), schedulePid);
           } finally {
             await pause.release();
           }
@@ -341,13 +361,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const signedOut = signOutEverywhere(target, caller);
           let scheduled: Promise<string> | undefined;
           try {
-            const signOutPid = await untilWaiter(
-              watched(signedOut),
-              pause.pid,
-              SIGN_OUT_ENDS_SESSIONS
-            );
+            const signOutPid = await appConnectionBlockedBy(watched(signedOut), pause.pid);
             scheduled = scheduleByAdmin(caller, target);
-            await untilWaiter(watched(scheduled), signOutPid, ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS);
+            await appConnectionBlockedBy(watched(scheduled), signOutPid);
           } finally {
             await pause.release();
           }
@@ -364,21 +380,11 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
 
     describe('accepting a hand-over against scheduling the recipient for deletion', () => {
       const schedules = {
-        admin: {
-          schedule: async (offer: Offered) => scheduleByAdmin(await deleter(), offer.to),
-          endingSessions: ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS,
-          lockingAccount: ADMIN_SCHEDULE_LOCKS_ACCOUNT_ROWS,
-        },
-        'self-service': {
-          schedule: async (offer: Offered) => scheduleOwn(offer.to),
-          endingSessions: SELF_SCHEDULE_WRITES,
-          lockingAccount: SELF_SCHEDULE_LOCKS_ACCOUNT_ROW,
-        },
+        admin: async (offer: Offered) => scheduleByAdmin(await deleter(), offer.to),
+        'self-service': async (offer: Offered) => scheduleOwn(offer.to),
       };
 
-      for (const [path, { schedule, endingSessions, lockingAccount }] of Object.entries(
-        schedules
-      )) {
+      for (const [path, schedule] of Object.entries(schedules)) {
         test(
           `a ${path} schedule that holds the account row makes the acceptance wait, which is then refused with account_pending_deletion`,
           async () => {
@@ -389,9 +395,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             const scheduled = schedule(offer);
             let accepted: Promise<string> | undefined;
             try {
-              const schedulePid = await untilWaiter(watched(scheduled), pause.pid, endingSessions);
+              const schedulePid = await appConnectionBlockedBy(watched(scheduled), pause.pid);
               accepted = accept(offer);
-              await untilWaiter(watched(accepted), schedulePid, ACCEPT_LOCKS_RECIPIENT);
+              await appConnectionBlockedBy(watched(accepted), schedulePid);
             } finally {
               await pause.release();
             }
@@ -414,9 +420,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
             const accepted = accept(offer);
             let scheduled: Promise<string> | undefined;
             try {
-              const acceptPid = await untilWaiter(watched(accepted), pause.pid, ACCEPT_MOVES);
+              const acceptPid = await appConnectionBlockedBy(watched(accepted), pause.pid);
               scheduled = schedule(offer);
-              await untilWaiter(watched(scheduled), acceptPid, lockingAccount);
+              await appConnectionBlockedBy(watched(scheduled), acceptPid);
             } finally {
               await pause.release();
             }
@@ -441,13 +447,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const accepted = accept(offer);
           let purge: Promise<string> | undefined;
           try {
-            const acceptPid = await untilWaiter(
-              watched(accepted),
-              grace.pid,
-              ACCEPT_LOCKS_RECIPIENT
-            );
+            const acceptPid = await appConnectionBlockedBy(watched(accepted), grace.pid);
             purge = purgeAccount(offer.to.id);
-            await untilWaiter(watched(purge), acceptPid, PURGE_LOCKS_SHARES);
+            await appConnectionBlockedBy(watched(purge), acceptPid);
           } finally {
             await grace.release();
           }
@@ -471,7 +473,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const purge = purgeAccount(offer.to.id);
           let accepted = '';
           try {
-            await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
+            await appConnectionBlockedBy(watched(purge), pause.pid);
             accepted = await accept(offer);
           } finally {
             await pause.release();
@@ -484,30 +486,62 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
         TIMEOUT_MS
       );
 
+      const purgeScope = new AsyncLocalStorage<true>();
+
+      async function purgeHeldOpenAfterItsLocks(
+        userId: string
+      ): Promise<{ purge: Promise<string>; pid: number; commit: () => void }> {
+        const db = appContext().asyncDb;
+        const realTransaction = db.transaction.bind(db);
+        const reached = Promise.withResolvers<number>();
+        const gate = Promise.withResolvers<void>();
+        let gated = false;
+        const spy = spyOn(db, 'transaction').mockImplementation(((
+          run: Parameters<typeof db.transaction>[0],
+          config?: Parameters<typeof db.transaction>[1]
+        ) => {
+          if (!purgeScope.getStore() || gated) return realTransaction(run, config);
+          gated = true;
+          return realTransaction(async (tx) => {
+            const [row] = await rawAll<{ pid: number }>(tx, sql`select pg_backend_pid() as pid`);
+            const outcome = await run(tx);
+            reached.resolve(Number(row?.pid));
+            await gate.promise;
+            return outcome;
+          }, config);
+        }) as typeof db.transaction);
+        const purge = purgeScope.run(true, () => purgeAccount(userId));
+        try {
+          const pid = await Promise.race([reached.promise, purge.then(() => -1)]);
+          if (pid === -1) throw new Error('The purge finished before it reached its gate');
+          return { purge, pid, commit: () => gate.resolve() };
+        } finally {
+          spy.mockRestore();
+        }
+      }
+
       test(
-        'an acceptance planned before the grace ended whose move runs after the purge won is refused and leaves the car with its sender',
+        'a planned acceptance whose move starts while the purge holds its locks waits on the purge, then is refused with nothing moved, and the purge goes ahead without the car',
         async () => {
           const offer = await offered();
           const db = appContext().asyncDb;
           const plan = await planAcceptance(db, offer.transfer, offer.to.id);
           await server.query(GRACE_OVER, graceOver(offer.to.id));
           const deadlocksBefore = await server.deadlocks();
-          const pause = await holding('select 1 from sessions where user_id = ? for update', [
-            offer.to.id,
-          ]);
-          const purge = purgeAccount(offer.to.id);
+          const held = await purgeHeldOpenAfterItsLocks(offer.to.id);
+          expect(appPids).toContain(held.pid);
+          const moving = completeAcceptance(db, plan, offer.to.id);
           try {
-            await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
+            const movePid = await appConnectionBlockedBy(watched(moving), held.pid);
+            expect(movePid).not.toBe(held.pid);
           } finally {
-            await pause.release();
+            held.commit();
           }
-          expect(await purge).toBe('purged');
 
-          await expect(completeAcceptance(db, plan, offer.to.id)).rejects.toMatchObject({
-            statusCode: 409,
-            code: 'ConflictError',
-          });
+          expect(await held.purge).toBe('purged');
+          await expect(moving).rejects.toMatchObject({ statusCode: 409, code: 'ConflictError' });
           expect(await ownerOf(offer.car)).toBe(offer.from.id);
+          expect(await transferStatus(offer.transfer)).toBe('pending');
           expect(await deletedRows(offer.to.id)).toHaveLength(1);
           expect(await server.deadlocks()).toBe(deadlocksBefore);
         },
@@ -539,7 +573,7 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           let purge: Promise<string> | undefined;
           try {
             purge = purgeAccount(to.id);
-            await untilWaiter(watched(purge), handing.pid, PURGE_LOCKS_SHARES);
+            await appConnectionBlockedBy(watched(purge), handing.pid);
           } finally {
             await handing.release();
           }
@@ -565,9 +599,9 @@ describe.skipIf(!SERVER_URL || ACTIVE_DIALECT !== 'pg')(
           const purge = purgeAccount(to.id);
           let handing: Hold | undefined;
           try {
-            const purgePid = await untilWaiter(watched(purge), pause.pid, PURGE_LOCKS_SESSIONS);
+            const purgePid = await appConnectionBlockedBy(watched(purge), pause.pid);
             handing = await starting(ACCEPTED_BEHIND_THE_ROUTE, handOver);
-            await untilWaiter(watched(handing.ran), purgePid, HANDS_OVER_BEHIND_THE_ROUTE);
+            await blockedBehind(watched(handing.ran), handing.pid, purgePid);
           } finally {
             await pause.release();
           }

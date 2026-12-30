@@ -67,9 +67,15 @@ The shared order is: per-user advisory lock (`lockAccountMoney(target)`) → `us
 
 ### AC3: the purge never deletes a car accepted after grace start
 
-- `deletion-purge.ts` `hasLinkedCar` gains a second clause, `acceptedSinceGraceStart`. It covers an
-  owned car with an accepted transfer to the leaver where `decided_at >= deletion_requested_at`. `>=`
-  means a tie within the same second refuses, which is the safe side.
+- `deletion-purge.ts` `hasLinkedCar` gains a second clause, `acceptedUnlessClearlyBeforeGraceStart`.
+  It covers an owned car with an accepted transfer to the leaver whose `decided_at` can't be shown to
+  be before grace start:
+  - `decided_at >= deletion_requested_at` (`>=`: a tie within the same second refuses);
+  - or `decided_at` is NULL, as on a legacy-shaped row;
+  - or `deletion_requested_at` is NULL, so the two can't be compared.
+
+  Unknown means refuse. Only a car whose known `decided_at` is earlier than a known grace start is
+  read as accepted before grace start, and it is still purged with the account as before.
 - The clause is in the same query, under the same purge transaction and locks, and gives the same
   `shared` blocker. The "Account deletion stays blocked" log line is unchanged.
 - An acceptance still in flight at grace expiry:
@@ -98,14 +104,22 @@ lock joins the existing `moveLocks` statement.
   - the 409 with nothing moved;
   - a self-service schedule and an admin schedule that land between the plan and the move;
   - the old "offer changed" refusal, kept;
-  - the purge with a car accepted after grace start, in the same second, and before grace start
-    (that car is still purged);
+  - the purge with a car accepted after grace start, in the same second, on a legacy-shaped row with
+    a NULL `decided_at`, and on an account with a NULL grace start (all refuse as `shared`), and
+    before grace start (that car is still purged);
   - the lock-order SQL for both routes.
 - `auth/__tests__/account-deletion-transfer-two-connections.test.ts` runs on real Postgres, in
   `test:postgres-locks` and `postgres-suites.txt`. It uses `pg_blocking_pids` and no sleeps, and covers:
   - sign-out against the admin schedule, both orders, with no 40P01;
   - accept against the self-service schedule and against the admin schedule, both orders;
-  - accept in flight against the purge, both orders.
+  - accept in flight against the purge, both orders. Purge-first runs the real purge with its
+    transaction held open at a gate after it has taken its locks and done its work; the production
+    accept move then runs on another connection, waits on the purge's pid, and once the purge
+    commits it is refused with nothing moved.
+- The two-connection gates identify connections by pid, never by query text (the server truncates
+  `pg_stat_activity.query`). The suite opens its own app pool and reads `select pg_backend_pid()` on
+  every app connection first, and each holder connection does the same. A waiter counts as blocked
+  when `pg_blocking_pids(waiterPid)` contains the holder's pid, polled with no sleeps.
 - `auth/__tests__/admin-account-deletion-http.test.ts`: the lock-order assertion is updated.
 
 ## Open questions for the TPM
@@ -128,22 +142,6 @@ while the purge holds the leaver's share rows, and the purge's FK cascade reache
 preferences rows. This needs a request whose 7-day grace ends between the accept's plan and its
 lock. It will be filed as a follow-up and not engineered here.
 
-## Rows the previous code wrote (AC3 scope)
-
-The purge predicate reads `decided_at`, which the accept stamps with the time it planned the move,
-not the time the move committed. With this change that gap is harmless: an accept onto an account
-with a pending deletion is refused under the `users(to)` lock, so every acceptance written by this
-code committed before the schedule did, and `decided_at >= deletion_requested_at` only catches the
-same-second ties, on the safe side.
-
-Code from before this change could still commit a move after the schedule with an earlier
-`decided_at` (planned at 100, scheduled at 101, moved at 102). Those rows carry no move time, so no
-predicate can tell them apart from a car accepted just before the schedule. Covering them would mean
-refusing the purge for cars accepted some margin before the schedule, which changes the purge for
-accounts this ticket doesn't touch (AC4). Dev's purge deletes those cars today, so this isn't a
-regression. Only accounts already pending at upgrade can hold such a row, and their grace ends within
-7 days of the upgrade. It is left out of scope and filed as a follow-up.
-
 ## Decisions
 
 | Decision | Door | Cost to reverse | Closes off |
@@ -151,8 +149,7 @@ regression. Only accounts already pending at upgrade can hold such a row, and th
 | Shared order: advisory → users in JS id order → sessions, in one helper used by both routes | two-way | Unmerged; after merge, edit two call sites and one test | nothing |
 | Accept locks `users(to)` FOR SHARE last in the existing `moveLocks` statement, and re-checks pending in the UPDATE | two-way | Remove one lock target and one predicate | nothing |
 | New API error code `account_pending_deletion` (409) on accept | one-way (released API contract once shipped) | Clients may key on the code; renaming it later breaks them | nothing beyond the code name, which the ticket specifies |
-| Purge treats a car accepted at or after grace start as `shared`, with `>=` (ties refuse) | two-way | Drop one OR clause | nothing; fails safe |
+| Purge treats a car accepted at or after grace start as `shared`, with `>=` (ties refuse), and a NULL `decided_at` or grace start as `shared` too (unknown refuses) | two-way | Drop one OR clause | nothing; fails safe |
 | sessions/end Postgres budget 9 → 11, measured count, debt entry kept on #3545 | two-way | Edit two JSON values | nothing |
 | "Normal refusal audit row" = existing `shared` outcome and log line, with no new audit row | two-way pending a TPM ruling | Adding an audit row later is additive | nothing |
 | Refusal code comes from the move statement's own snapshot, not a reread after commit | two-way | Swap the flag for a reread | nothing |
-| Rows written before this change by the old accept are out of AC3's scope | two-way | A later margin or a move timestamp column can cover them | nothing; dev already deletes these cars |

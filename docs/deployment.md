@@ -600,19 +600,35 @@ Do this once when you set Litestream up, and then monthly. It never touches the 
 
 ```bash
 TAG=0.2.0    # the backend tag your stack runs
-mkdir -p drill
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
-  -v "$PWD/drill:/out" --env-file .env litestream/litestream:0.3.13 \
-  restore -o /out/vroom.db /data/vroom.db
-docker run -d --rm --name vroom-drill --user "$(id -u):$(id -g)" -e NODE_ENV=development \
-  -p 127.0.0.1:3091:3001 -v "$PWD/drill:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG
-sleep 10 && curl http://127.0.0.1:3091/health
-docker stop vroom-drill && rm -rf drill
+(
+  : "${LITESTREAM_ACCESS_KEY_ID:?set LITESTREAM_ACCESS_KEY_ID first}"
+  : "${LITESTREAM_SECRET_ACCESS_KEY:?set LITESTREAM_SECRET_ACCESS_KEY first}"
+  : "${LITESTREAM_BUCKET:?set LITESTREAM_BUCKET first}"
+  : "${LITESTREAM_ENDPOINT:?set LITESTREAM_ENDPOINT first}"
+  export LITESTREAM_ACCESS_KEY_ID LITESTREAM_SECRET_ACCESS_KEY LITESTREAM_BUCKET LITESTREAM_ENDPOINT
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/litestream.yml:/etc/litestream.yml:ro" \
+    -v "$dir:/out" -e LITESTREAM_ACCESS_KEY_ID -e LITESTREAM_SECRET_ACCESS_KEY \
+    -e LITESTREAM_BUCKET -e LITESTREAM_ENDPOINT litestream/litestream:0.3.13 \
+    restore -o /out/vroom.db /data/vroom.db &&
+  docker run -d --rm --name vroom-drill --user "$(id -u):$(id -g)" -e NODE_ENV=development \
+    -p 127.0.0.1:3091:3001 -v "$dir:/app/data" ghcr.io/onlyonebyte/vroom/backend:$TAG
+  sleep 10 && curl http://127.0.0.1:3091/health
+  docker stop vroom-drill
+)
 ```
 
-A `200` from `/health` means the restored file opens and migrates. To check the data itself before
-the `docker stop`, compare `sqlite3 drill/vroom.db 'select count(*) from expenses'` with the live
-instance. The drill backend is published on loopback only and never on the live port.
+Set the four `LITESTREAM_*` values in your shell first, from a password manager or with
+`read -rs NAME`, never as literals typed into the command; the snippet stops if any is unset or
+empty. Each `-e` flag passes just that one variable, so the encryption key and the other secrets in
+`.env` stay out of the container that holds the backup copy. The restored copy goes into a new,
+empty directory that `mktemp -d` makes for this run, and the `trap` removes it when the subshell
+ends, whether the drill passed or failed. The drill backend doesn't start if the restore fails.
+
+A `200` from `/health` means the restored file opens and migrates. To check the data itself, add
+`sqlite3 "$dir/vroom.db" 'select count(*) from expenses'` before the `docker stop` line and compare
+its count with the live instance. The drill backend is published on loopback only and never on the live port.
 
 Both containers run as your own user, so the backend can write the restored file and its `-wal`
 and `-shm` files. The drill backend gets no `.env`: without the encryption key it can't decrypt
