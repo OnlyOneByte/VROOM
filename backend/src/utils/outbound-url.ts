@@ -98,6 +98,11 @@ const IPV6_PREFIXES: readonly {
   { mask: 0xfe00, value: 0xfc00, kind: 'private' },
 ];
 
+const IPV6_METADATA_ADDRESSES: readonly (readonly number[])[] = [
+  [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254],
+  [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe],
+];
+
 function classifyIpv6(address: string): AddressClass {
   const g = expandIpv6(address);
   if (g.every((x) => x === 0)) return 'forbidden';
@@ -106,6 +111,7 @@ function classifyIpv6(address: string): AddressClass {
   if (v4) return classifyIpv4(v4);
   if (startsWith(g, [0x64, 0xff9b, 1])) return 'forbidden';
   if (startsWith(g, [0xfd00, 0x0ec2])) return 'forbidden';
+  if (IPV6_METADATA_ADDRESSES.some((metadata) => startsWith(g, metadata))) return 'forbidden';
   const first = g[0] ?? 0;
   return IPV6_PREFIXES.find((p) => (first & p.mask) === p.value)?.kind ?? 'public';
 }

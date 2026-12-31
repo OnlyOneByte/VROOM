@@ -2,12 +2,15 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ValidationError } from '../../errors';
 import { blockPrivateProviderEndpoints } from '../../test-helpers/outbound';
 import {
+  ADMIN_ONLY_PRIVATE,
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
   BLOCK_PRIVATE,
   classifyAddress,
   fetchOutbound,
   outboundResolver,
+  type PrivateEndpointPolicy,
+  parsePrivateAllowlist,
   parsePrivateEndpointPolicy,
   privateEndpointPolicy,
   resolveSafeOutboundTarget,
@@ -46,6 +49,20 @@ describe('classifyAddress', () => {
     ['fe80::1', 'forbidden'],
     ['fd00:ec2::254', 'forbidden'],
     ['::ffff:169.254.169.254', 'forbidden'],
+    ['fd20:ce::254', 'forbidden'],
+    ['fd20:00ce:0000:0000:0000:0000:0000:0254', 'forbidden'],
+    ['FD20:CE::254', 'forbidden'],
+    ['fd00:c1::a9fe:a9fe', 'forbidden'],
+    ['fd00:c1::169.254.169.254', 'forbidden'],
+    ['fd00:00c1:0:0:0:0:a9fe:a9fe', 'forbidden'],
+    ['fd20:ce::253', 'private'],
+    ['fd20:ce::255', 'private'],
+    ['fd20:ce::1:254', 'private'],
+    ['fd20:cf::254', 'private'],
+    ['fd00:c1::a9fe:a9ff', 'private'],
+    ['fd00:c1::1', 'private'],
+    ['fd00:c2::a9fe:a9fe', 'private'],
+    ['fd00::a9fe:a9fe', 'private'],
     ['64:ff9b::a9fe:a9fe', 'forbidden'],
     ['64:ff9b::808:808', 'public'],
     ['64:ff9b:1::a9fe:a9fe', 'forbidden'],
@@ -331,6 +348,72 @@ describe('fetchOutbound', () => {
       )
     ).rejects.toThrow(ValidationError);
     expect(calls).toHaveLength(0);
+  });
+});
+
+const cloudMetadataUrls = [
+  'http://[fd20:ce::254]/computeMetadata/v1/',
+  'http://[fd20:00ce:0000:0000:0000:0000:0000:0254]/computeMetadata/v1/',
+  'https://[fd20:ce::254]:443/',
+  'http://[fd00:c1::a9fe:a9fe]/opc/v1/instance/',
+  'http://[fd00:c1::169.254.169.254]/opc/v2/instance/',
+  'https://[fd00:c1::a9fe:a9fe]:8443/',
+];
+
+const neighbourUrls = [
+  'http://[fd20:ce::253]/',
+  'http://[fd20:cf::254]/',
+  'http://[fd00:c1::a9fe:a9ff]/',
+  'http://[fd00:c1::1]/',
+];
+
+describe('GCP and OCI IPv6 metadata addresses', () => {
+  const policies: [string, PrivateEndpointPolicy][] = [
+    ['ALLOW_PRIVATE', ALLOW_PRIVATE],
+    ['PRIVATE_PROVIDER_ENDPOINTS=allow', parsePrivateEndpointPolicy('allow', false)],
+    ['PRIVATE_PROVIDER_ENDPOINTS=fd00::/8', parsePrivateEndpointPolicy('fd00::/8', false)],
+    ['PRIVATE_PROVIDER_ENDPOINTS=fc00::/7', parsePrivateEndpointPolicy('fc00::/7', false)],
+    [
+      'an exact allowlist entry',
+      parsePrivateEndpointPolicy('fd20:ce::254, fd00:c1::a9fe:a9fe, [fd20:ce::254]:443', false),
+    ],
+    ['the admin allowlist from the page', parsePrivateAllowlist(['fd00::/8', 'fd20::/16'])],
+    ['a non-admin under ADMIN_EMAILS', ADMIN_ONLY_PRIVATE],
+    ['the default block', BLOCK_PRIVATE],
+  ];
+
+  for (const [name, policy] of policies) {
+    test.each(cloudMetadataUrls)(`%s is refused under ${name}`, (raw) => {
+      expect(() => assertSafeOutboundUrl(raw, 'S3', policy)).toThrow(
+        'S3 must point to a public host'
+      );
+    });
+  }
+
+  test.each(['fd20:ce::254', 'fd00:c1::a9fe:a9fe'])(
+    'a name that resolves to %s is refused even when private targets are allowed',
+    async (address) => {
+      outboundResolver.lookup = async () => ['10.0.0.5', address];
+      await expect(
+        resolveSafeOutboundTarget('http://nas.lan', 'S3', ALLOW_PRIVATE)
+      ).rejects.toThrow('S3 must point to a public host');
+    }
+  );
+
+  test.each(neighbourUrls)(
+    'neighbouring private address %s is allowed by a matching rule',
+    (raw) => {
+      expect(() => assertSafeOutboundUrl(raw, 'S3', ALLOW_PRIVATE)).not.toThrow();
+      expect(() =>
+        assertSafeOutboundUrl(raw, 'S3', parsePrivateEndpointPolicy('fd00::/8', false))
+      ).not.toThrow();
+    }
+  );
+
+  test.each(neighbourUrls)('neighbouring private address %s is refused by default', (raw) => {
+    expect(() => assertSafeOutboundUrl(raw, 'S3', BLOCK_PRIVATE)).toThrow(
+      "this server doesn't allow private network addresses"
+    );
   });
 });
 
