@@ -10,7 +10,6 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 }));
 
 import { sharedSummaries } from '../period-spend.ts';
-import { ownerCurrencyMoved, summaryCurrencies, withReloaded } from '../dashboard-data.ts';
 import { periodSpendIn } from '../period-data.ts';
 
 function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSummary {
@@ -73,7 +72,7 @@ describe('shared car summaries', () => {
 		const second = await sharedSummaries('7d', listed);
 		const after = periodSpendIn({ summaries: [own], shared: second }, 'USD');
 
-		expect(first).toEqual([{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 40, 'USD') }]);
+		expect(first).toEqual([{ currency: 'USD', summary: fuel('van', 40, 'USD') }]);
 		expect(before.total).toBe(140);
 		expect(before.keptApart).toEqual([]);
 		expect(second[0]?.currency).toBe('EUR');
@@ -106,10 +105,7 @@ describe('shared car summaries', () => {
 		const rows = await sharedSummaries('30d', [sharedCar('kei', 'JPY'), sharedCar('van', 'USD')]);
 		const spend = periodSpendIn({ summaries: [fuel('own', 100)], shared: rows }, 'USD');
 
-		expect(Object.fromEntries(rows.map(row => [row.vehicleId, row.currency]))).toEqual({
-			kei: 'JPY',
-			van: 'USD'
-		});
+		expect(rows.map(row => row.currency)).toEqual(['JPY', 'USD']);
 		expect(spend.total).toBe(107);
 		expect(spend.keptApart).toEqual([{ currency: 'JPY', amount: 5000 }]);
 	});
@@ -120,52 +116,6 @@ describe('shared car summaries', () => {
 		);
 		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')]);
 
-		expect(rows.map(row => row.vehicleId)).toEqual(['kei']);
-	});
-});
-
-describe('owner currency moved', () => {
-	const listed = [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')];
-
-	test('is false while every summary reports the currency the list has', () => {
-		expect(
-			ownerCurrencyMoved(listed, [
-				{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 7) },
-				{ vehicleId: 'kei', currency: 'JPY', summary: fuel('kei', 5000) }
-			])
-		).toBe(false);
-	});
-
-	test('is true once one summary reports another currency than the list', () => {
-		expect(
-			ownerCurrencyMoved(listed, [
-				{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 7) },
-				{ vehicleId: 'kei', currency: 'EUR', summary: fuel('kei', 50) }
-			])
-		).toBe(true);
-	});
-});
-
-describe('summary currencies', () => {
-	test('map each car to the currency its own summary reports, skipping rows without one', () => {
-		const currencies = summaryCurrencies([
-			{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 7) },
-			{ vehicleId: 'kei', currency: 'EUR', summary: fuel('kei', 50) },
-			{ vehicleId: 'old', currency: undefined, summary: fuel('old', 3) }
-		]);
-
-		expect(Object.fromEntries(currencies)).toEqual({ van: 'USD', kei: 'EUR' });
-	});
-});
-
-describe('with reloaded', () => {
-	test('updates the cars already shown and neither adds nor drops any', () => {
-		const shown = [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')];
-		const merged = withReloaded(shown, [sharedCar('van', 'EUR'), sharedCar('truck', 'USD')]);
-
-		expect(merged.map(v => [v.id, v.ownerCurrency])).toEqual([
-			['van', 'EUR'],
-			['kei', 'JPY']
-		]);
+		expect(rows).toEqual([{ currency: 'JPY', summary: fuel('kei', 5) }]);
 	});
 });

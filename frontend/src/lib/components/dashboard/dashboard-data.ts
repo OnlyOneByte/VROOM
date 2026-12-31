@@ -1,9 +1,9 @@
 import { m } from '#lib/paraglide/messages.js';
-import type { InsurancePolicy, ReminderWithVehicles, Vehicle } from '#lib/types/index.ts';
+import type { InsurancePolicy, ReminderWithVehicles } from '#lib/types/index.ts';
 import { formatNumber } from '#lib/utils/formatters.ts';
 import { getDaysRemaining, hasTermEnded } from '#lib/utils/insurance.ts';
 import { isReminderTimeDue, soonDistance } from '#lib/utils/reminder-helpers.ts';
-import { DAY_MS, type SharedSummary } from './period-data.ts';
+import { DAY_MS } from './period-data.ts';
 
 export {
 	RUNNING_CATEGORIES,
@@ -15,25 +15,6 @@ export {
 	periodSpendIn,
 	type PeriodSpend
 } from './period-data.ts';
-
-export function ownerCurrencyMoved(
-	shared: Pick<Vehicle, 'id' | 'ownerCurrency'>[],
-	rows: SharedSummary[]
-): boolean {
-	const listed = new Map(shared.map(v => [v.id, v.ownerCurrency]));
-	return rows.some(row => row.currency !== listed.get(row.vehicleId));
-}
-
-export function summaryCurrencies(rows: SharedSummary[]): Map<string, string> {
-	const currencies = new Map<string, string>();
-	for (const row of rows) if (row.currency) currencies.set(row.vehicleId, row.currency);
-	return currencies;
-}
-
-export function withReloaded(shown: Vehicle[], reloaded: Vehicle[]): Vehicle[] {
-	const latestById = new Map(reloaded.map(v => [v.id, v]));
-	return shown.map(v => latestById.get(v.id) ?? v);
-}
 
 export const REMINDER_WINDOW_DAYS = 14;
 export const RENEWAL_WINDOW_DAYS = 60;

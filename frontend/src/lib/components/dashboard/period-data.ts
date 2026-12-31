@@ -72,7 +72,6 @@ export function periodStartSeconds(period: TimePeriod, now: number): number {
 }
 
 export interface SharedSummary {
-	vehicleId: string;
 	currency: string | undefined;
 	summary: ExpenseSummary;
 }
