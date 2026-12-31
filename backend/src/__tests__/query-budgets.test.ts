@@ -70,6 +70,7 @@ const budgets: {
 } = await Bun.file(`${import.meta.dir}/../../query-budgets.json`).json();
 
 const EXPENSES_PER_CAR = sweepSeedSize(budgets.expensesPerCar);
+const MEASURES_BUDGETS = EXPENSES_PER_CAR === budgets.expensesPerCar;
 const DB = ON_POSTGRES ? 'postgres' : 'sqlite';
 const HOW_TO_FIX =
   'See docs/conventions/QueryPerformance.md. Remove the extra queries, or change the budget in backend/query-budgets.json and say why in the PR.';
@@ -1965,7 +1966,7 @@ afterAll(async () => {
 
 afterAll(dropAllRestoreUploadsForTests);
 
-afterAll(() => writeSweepCounts(EXPENSES_PER_CAR, traces));
+afterAll(() => writeSweepCounts(DB, EXPENSES_PER_CAR, traces));
 
 test('every budget names a traced route in ROUTE_PERMISSIONS', () => {
   const unknown = Object.keys(budgets.routes).filter((key) => !traces[key]);
@@ -2003,6 +2004,7 @@ test('each scenario route is budgeted at exactly its measured count', () => {
   );
   const unmeasuredScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !traces[key]);
   expect(unmeasuredScenarios, 'these scenario routes recorded no measurement').toEqual([]);
+  if (!MEASURES_BUDGETS) return;
   const measured = Object.keys(BUDGET_SCENARIOS).map((key) => [
     key,
     { [DB]: traces[key]?.roundTrips, detached: traces[key]?.detached },
@@ -2048,6 +2050,7 @@ test('key routes stay within their database round-trip budgets', () => {
       problems.push(`${key}: status ${trace.status}; a budget must measure the success path`);
       continue;
     }
+    if (!MEASURES_BUDGETS) continue;
     const response = overOrUnder(
       `${key}: round trips before the response on ${DB}`,
       trace.roundTrips,
