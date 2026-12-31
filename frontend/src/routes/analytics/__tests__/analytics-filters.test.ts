@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 const mocks = vi.hoisted(() => ({
@@ -59,6 +59,15 @@ beforeEach(() => {
 });
 
 describe('analytics filter bar', () => {
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 5, 15, 12));
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	test('the URL range and cars reach the summary request and the buttons', async () => {
 		mocks.url = new URL('https://vroom.test/analytics?range=3m&cars=rav4,gone');
 		render(Page);
