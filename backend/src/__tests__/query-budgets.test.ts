@@ -57,6 +57,7 @@ import {
   TRACED_PUBLIC_KEYS,
   VEHICLE_ID,
 } from '../test-helpers/route-sweep';
+import { sweepSeedSize, writeSweepCounts } from '../test-helpers/sweep-counts';
 import { ZipArchive } from '../test-helpers/zip-archive';
 import type { ProviderBackupSettings } from '../types';
 
@@ -68,6 +69,8 @@ const budgets: {
   routes: Record<string, Budget>;
 } = await Bun.file(`${import.meta.dir}/../../query-budgets.json`).json();
 
+const EXPENSES_PER_CAR = sweepSeedSize(budgets.expensesPerCar);
+const MEASURES_BUDGETS = EXPENSES_PER_CAR === budgets.expensesPerCar;
 const DB = ON_POSTGRES ? 'postgres' : 'sqlite';
 const HOW_TO_FIX =
   'See docs/conventions/QueryPerformance.md. Remove the extra queries, or change the budget in backend/query-budgets.json and say why in the PR.';
@@ -1883,8 +1886,8 @@ beforeAll(async () => {
   sweepConfig(true);
   setPushSenderForTest(quietPush);
   const ctx = await createTestApp();
-  const data = await seedAuditData(ctx, budgets.expensesPerCar);
-  expect(data.expenses).toBe(AUDIT_CARS * budgets.expensesPerCar);
+  const data = await seedAuditData(ctx, EXPENSES_PER_CAR);
+  expect(data.expenses).toBe(AUDIT_CARS * EXPENSES_PER_CAR);
   const sweep = sweepRequests(data.members.editor.id);
   const formSave = sweep.find(([key]) => FORM_SAVE[key])?.[3] ?? {};
   const member = await requestAs(ctx, data.members.editor.id);
@@ -1963,6 +1966,8 @@ afterAll(async () => {
 
 afterAll(dropAllRestoreUploadsForTests);
 
+afterAll(() => writeSweepCounts(DB, EXPENSES_PER_CAR, traces));
+
 test('every budget names a traced route in ROUTE_PERMISSIONS', () => {
   const unknown = Object.keys(budgets.routes).filter((key) => !traces[key]);
   expect(unknown, 'these budget keys are not traced routes').toEqual([]);
@@ -1999,6 +2004,7 @@ test('each scenario route is budgeted at exactly its measured count', () => {
   );
   const unmeasuredScenarios = Object.keys(BUDGET_SCENARIOS).filter((key) => !traces[key]);
   expect(unmeasuredScenarios, 'these scenario routes recorded no measurement').toEqual([]);
+  if (!MEASURES_BUDGETS) return;
   const measured = Object.keys(BUDGET_SCENARIOS).map((key) => [
     key,
     { [DB]: traces[key]?.roundTrips, detached: traces[key]?.detached },
@@ -2044,6 +2050,7 @@ test('key routes stay within their database round-trip budgets', () => {
       problems.push(`${key}: status ${trace.status}; a budget must measure the success path`);
       continue;
     }
+    if (!MEASURES_BUDGETS) continue;
     const response = overOrUnder(
       `${key}: round trips before the response on ${DB}`,
       trace.roundTrips,
