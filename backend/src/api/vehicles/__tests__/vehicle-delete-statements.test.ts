@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
 import { appContext, repos } from '../../../app-context';
 import { expenses, odometerEntries, userProviders } from '../../../db/schema';
 import {
@@ -34,6 +43,9 @@ const SNAPSHOT_TABLES = [
 
 let open: TestApp | null = null;
 const processZone = process.env.TZ;
+
+const loadAppModulesAtRealTime = () => import('../../../app');
+beforeAll(loadAppModulesAtRealTime);
 
 beforeEach(() => {
   process.env.TZ = 'UTC';
