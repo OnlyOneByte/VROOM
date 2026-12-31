@@ -62,6 +62,31 @@ describe('VehicleRowsCard', () => {
 		expect(second?.textContent).toContain('No running cost per mi for this period');
 	});
 
+	test("a row's spend reads in its summary's currency while its running cost per distance keeps its own", () => {
+		render(VehicleRowsCard, {
+			props: {
+				rows: [
+					{
+						id: 'van',
+						name: 'Transit',
+						detail: 'Shared by Ana',
+						spend: 90,
+						runningPerDistance: 0.25,
+						currency: 'EUR',
+						runningCurrency: 'USD'
+					}
+				],
+				periodLabel: '30 days',
+				distanceLabel: 'mi'
+			}
+		});
+		const [row] = screen.getAllByRole('listitem');
+
+		expect(row?.textContent).toContain('€90.00');
+		expect(row?.textContent).toContain('$0.25/mi, 30 days');
+		expect(row?.textContent).not.toContain('€0.25');
+	});
+
 	test('when asked, one note says why a row has no cost per distance, naming the period', () => {
 		const { unmount } = render(VehicleRowsCard, {
 			props: { rows: ROWS, periodLabel: '30 days', distanceLabel: 'mi', explainNoPerDistance: true }

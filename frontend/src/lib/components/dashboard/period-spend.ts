@@ -16,7 +16,11 @@ export function sharedSummaries(selected: TimePeriod, shared: Vehicle[]): Promis
 		shared.map(v =>
 			expenseApi
 				.getExpenseSummary({ vehicleId: v.id, period: selected })
-				.then(summary => ({ currency: v.ownerCurrency, summary }))
+				.then(summary => ({
+					vehicleId: v.id,
+					currency: summary.currency ?? v.ownerCurrency,
+					summary
+				}))
 				.catch(() => null)
 		)
 	).then(rows => rows.filter((row): row is SharedSummary => row !== null));

@@ -83,7 +83,7 @@
 								<span aria-hidden="true">—</span>
 								<span class="sr-only">{m.dash_no_per_distance_row({ unit: distanceLabel })}</span>
 							{:else}
-								{formatCurrency(row.runningPerDistance, row.currency)}/{distanceLabel}, {periodLabel}
+								{formatCurrency(row.runningPerDistance, row.runningCurrency)}/{distanceLabel}, {periodLabel}
 							{/if}
 						</p>
 					</div>

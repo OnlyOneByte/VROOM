@@ -3,7 +3,7 @@ import type { InsurancePolicy, ReminderWithVehicles } from '#lib/types/index.ts'
 import { formatNumber } from '#lib/utils/formatters.ts';
 import { getDaysRemaining, hasTermEnded } from '#lib/utils/insurance.ts';
 import { isReminderTimeDue, soonDistance } from '#lib/utils/reminder-helpers.ts';
-import { DAY_MS } from './period-data.ts';
+import { DAY_MS, type PeriodData } from './period-data.ts';
 
 export {
 	RUNNING_CATEGORIES,
@@ -27,6 +27,19 @@ export interface VehicleRow {
 	spend: number;
 	runningPerDistance: number | null;
 	currency?: string;
+	runningCurrency?: string;
+}
+
+export function currencyByVehicle(
+	data: Pick<PeriodData, 'summaries' | 'shared'>
+): Map<string, string> {
+	const tags = new Map<string, string>();
+	for (const { currency, costBuckets } of data.summaries) {
+		if (!currency) continue;
+		for (const row of costBuckets?.byVehicle ?? []) tags.set(row.vehicleId, currency);
+	}
+	for (const { vehicleId, currency } of data.shared) if (currency) tags.set(vehicleId, currency);
+	return tags;
 }
 
 export function percentChange(current: number, previous: number | null): number | null {

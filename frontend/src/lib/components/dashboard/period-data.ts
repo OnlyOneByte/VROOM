@@ -72,6 +72,7 @@ export function periodStartSeconds(period: TimePeriod, now: number): number {
 }
 
 export interface SharedSummary {
+	vehicleId: string;
 	currency: string | undefined;
 	summary: ExpenseSummary;
 }
@@ -126,10 +127,16 @@ function keptApartByCurrency(rows: SharedSummary[]): KeptApartSpend[] {
 		.map(([currency, amount]) => ({ currency, amount }));
 }
 
+export interface PeriodSpendInCurrency extends PeriodSpend {
+	currency: string;
+	keptApart: KeptApartSpend[];
+}
+
 export function periodSpendIn(
 	data: Pick<PeriodData, 'summaries' | 'shared'>,
-	currency: string
-): PeriodSpend & { keptApart: KeptApartSpend[] } {
+	viewerCurrency: string
+): PeriodSpendInCurrency {
+	const currency = data.summaries.find(summary => summary.currency)?.currency ?? viewerCurrency;
 	const inCurrency = (row: SharedSummary) => (row.currency ?? currency) === currency;
 	const apart = data.shared.filter(row => !inCurrency(row));
 	return {
@@ -137,6 +144,7 @@ export function periodSpendIn(
 			[...data.summaries, ...data.shared.filter(inCurrency).map(row => row.summary)],
 			apart.map(row => row.summary)
 		),
+		currency,
 		keptApart: keptApartByCurrency(apart)
 	};
 }

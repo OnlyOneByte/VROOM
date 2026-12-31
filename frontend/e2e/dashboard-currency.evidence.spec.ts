@@ -27,6 +27,16 @@ const SHARED_ROADSTER = {
 	updatedAt: '2024-01-01T12:00:00.000Z'
 } satisfies Vehicle;
 
+const SHARED_TRANSIT = {
+	...SHARED_ROADSTER,
+	id: 'vehicle-transit',
+	userId: 'owner-ana',
+	make: 'Ford',
+	model: 'Transit',
+	ownerCurrency: 'USD',
+	sharedAccess: { level: 'viewer', sharedBy: 'Ana', shareId: 's-transit' }
+} satisfies Vehicle;
+
 const LAST_COVERED_DAY = new Date('2026-06-01T03:00:00.000Z');
 const END_DATE_AT_LOCAL_NOON = '2026-06-01T00:00:00.000Z';
 
@@ -55,8 +65,9 @@ const KIWI_POLICY = {
 	updatedAt: '2025-06-02T12:00:00.000Z'
 };
 
-function summary(vehicleId: string, amount: number) {
+function summary(vehicleId: string, amount: number, currency?: string) {
 	return {
+		...(currency ? { currency } : {}),
 		totalAmount: amount,
 		expenseCount: 1,
 		monthlyAverage: amount,
@@ -84,14 +95,42 @@ const EMPTY_QUERY = {
 	compare: null
 };
 
-async function seed(page: Page) {
+type SharedSummaryFor = (period: string) => ReturnType<typeof summary>;
+
+const ROADSTER_IN_YEN: SharedSummaryFor = () => summary(SHARED_ROADSTER.id, 5000);
+
+const TRANSIT_MOVES_TO_EUROS: SharedSummaryFor = period =>
+	period === '7d' ? summary(SHARED_TRANSIT.id, 90, 'EUR') : summary(SHARED_TRANSIT.id, 40, 'USD');
+
+const TRANSIT_ALREADY_IN_EUROS: SharedSummaryFor = () => summary(SHARED_TRANSIT.id, 90, 'EUR');
+
+const TRANSIT_IN_DOLLARS: SharedSummaryFor = () => summary(SHARED_TRANSIT.id, 40, 'USD');
+
+const TRANSIT_IN_EUROS_WITHOUT_EXPENSES: SharedSummaryFor = () => ({
+	...summary(SHARED_TRANSIT.id, 0, 'EUR'),
+	expenseCount: 0,
+	categoryBreakdown: [],
+	costBuckets: { ownershipTotal: 0, runningTotal: 0, previous: null, byVehicle: [] }
+});
+
+const OWNED_IN_DOLLARS = summary(OWN_CAMRY.id, 100);
+
+const OWNED_IN_EUROS = summary(OWN_CAMRY.id, 100, 'EUR');
+
+async function seed(
+	page: Page,
+	shared: Vehicle,
+	sharedSummaryFor: SharedSummaryFor,
+	owned: ReturnType<typeof summary> = OWNED_IN_DOLLARS
+) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
-	await mockApi(page, { vehicles: [OWN_CAMRY, SHARED_ROADSTER] });
+	await mockApi(page, { vehicles: [OWN_CAMRY, shared] });
 	await page.route('**/api/v1/expenses/summary**', route => {
-		const vehicleId = new URL(route.request().url()).searchParams.get('vehicleId');
-		return vehicleId === SHARED_ROADSTER.id
-			? fulfillData(route, summary(SHARED_ROADSTER.id, 5000))
-			: fulfillData(route, summary(OWN_CAMRY.id, 100));
+		const params = new URL(route.request().url()).searchParams;
+		if (params.get('vehicleId') !== shared.id) {
+			return fulfillData(route, owned);
+		}
+		return fulfillData(route, sharedSummaryFor(params.get('period') ?? '30d'));
 	});
 	await page.route('**/api/v1/analytics/query**', route => fulfillData(route, EMPTY_QUERY));
 	await page.route('**/api/v1/insurance', route => fulfillData(route, [KIWI_POLICY]));
@@ -122,12 +161,12 @@ for (const theme of ['light', 'dark'] as const) {
 					theme
 				);
 				await addSessionCookie(context);
-				await seed(page);
 			});
 
 			test('the dashboard total leaves out the JPY car and shows it apart in yen', async ({
 				page
 			}, testInfo) => {
+				await seed(page, SHARED_ROADSTER, ROADSTER_IN_YEN);
 				await page.goto('/dashboard');
 				const html = page.locator('html');
 				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
@@ -160,7 +199,130 @@ for (const theme of ['light', 'dark'] as const) {
 				expect(overflow).toBeLessThanOrEqual(0);
 			});
 
+			test("a period change labels and totals the shared car by its summary's currency", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_MOVES_TO_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveCount(0);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('$40.00');
+				await capture(page, testInfo, `dashboard-period-usd-summary-${label}`);
+
+				await page.getByRole('combobox', { name: /^Period:/ }).click();
+				await page.getByRole('option', { name: '7 days', exact: true }).click();
+				await expect(page).toHaveURL(/\/dashboard\?period=7d$/);
+
+				await expect(hero.getByText('$100.00', { exact: true })).toBeVisible();
+				await expect(hero).not.toContainText('$190.00');
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'€90.00 on cars shared with you, kept in EUR so not in this total'
+				);
+				await expect(transit).toContainText('€90.00');
+				await expect(transit).not.toContainText('$90.00');
+				await capture(page, testInfo, `dashboard-period-eur-summary-kept-apart-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("on a fresh load the shared car's row reads in its summary's currency, not the vehicle list's", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_ALREADY_IN_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$100.00', { exact: true })).toBeVisible();
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'€90.00 on cars shared with you, kept in EUR so not in this total'
+				);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('€90.00');
+				await expect(transit).not.toContainText('$90.00');
+				await capture(page, testInfo, `dashboard-fresh-load-eur-summary-row-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("when the owned summary's currency differs from the cached setting, the hero total and its split read in the summary's", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS, OWNED_IN_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('€100.00', { exact: true })).toBeVisible();
+				await expect(hero).not.toContainText('$140.00');
+				await expect(hero).not.toContainText('€140.00');
+				const buckets = hero.getByRole('list').filter({ hasText: 'Fuel & charging' });
+				await expect(buckets.getByRole('listitem')).toHaveText([
+					/Ownership\s*€0/,
+					/Fuel & charging\s*€100/,
+					/Upkeep\s*€0/
+				]);
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'$40.00 on cars shared with you, kept in USD so not in this total'
+				);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('$40.00');
+				await capture(page, testInfo, `dashboard-hero-eur-owned-summary-usd-setting-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("a shared car with no expenses in the period still reads in its summary's currency", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_EUROS_WITHOUT_EXPENSES);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				await expect(
+					page.getByTestId('dashboard-hero').getByText('$100.00', { exact: true })
+				).toBeVisible();
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('€0.00');
+				await expect(transit).not.toContainText('$0.00');
+				await capture(page, testInfo, `dashboard-empty-eur-summary-row-${label}`);
+			});
+
 			test('the Vehicles list formats each car in its own currency', async ({ page }, testInfo) => {
+				await seed(page, SHARED_ROADSTER, ROADSTER_IN_YEN);
 				await page.goto('/vehicles');
 				const rows = page.getByTestId('garage-row');
 				await expect(rows.filter({ hasText: 'Daily Driver' })).toContainText('$100');
