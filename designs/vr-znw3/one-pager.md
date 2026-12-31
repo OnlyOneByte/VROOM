@@ -21,15 +21,15 @@ backup. Anyone who gets hold of that backup can then decrypt every user's third-
 ## Proposal
 
 Change wording only, so all four match `docs/deployment.md:80`: back the key up, but keep that
-copy apart from the database backups so a leaked backup can't be decrypted. Each one still says
+copy apart from the database backups so a leaked backup doesn't also expose the stored provider credentials. Each one still says
 to back the key up, because losing it means every stored credential is lost and every provider
 has to be reconnected.
 
 | Where | New text |
 |---|---|
-| `deployment.md` Postgres backups | "Back up `PROVIDER_ENCRYPTION_KEY` too, but keep that copy apart from the dumps, as on SQLite, so a leaked dump can't be decrypted." |
+| `deployment.md` Postgres backups | "Back up `PROVIDER_ENCRYPTION_KEY` too, but keep that copy apart from all the database backups (dumps, snapshots and point-in-time recovery alike), as on SQLite, so a leaked backup doesn't also expose the stored provider credentials. The key encrypts only those credentials: the rest of a dump is readable as it stands, so guard the backups themselves as you would the database." |
 | `deployment.md` rotation step 4 | "Back up the new key, apart from the database backups." |
-| `.env.example` comment | "Back the key up, apart from the database backups so a leaked backup can't be decrypted: if it changes, stored credentials no longer decrypt and every provider has to be reconnected." |
+| `.env.example` comment | "Back the key up, apart from the database backups, so a leaked backup doesn't also expose the stored provider credentials: if the key changes, those credentials no longer decrypt and every provider has to be reconnected." |
 | `portainer-stack.yml` comment | "back it up, apart from the database backups — if it changes, stored provider credentials no longer decrypt" |
 
 The two example files change only in `#` comment lines. No YAML key, value, service, env
@@ -47,6 +47,11 @@ matches the old rotation sentence. Run against the docs at the base commit, it f
 lines. Against the new wording it finds nothing. The only other match for the ticket's
 `rg -n -i 'with the (database|backup)'` is `deployment.md:1115` ("upload with the backup's size"),
 which isn't about the key.
+
+A second test, "every encryption key passage still says to back the key up apart from the
+backups", checks the other half: each passage about the key (`deployment.md` :80, Postgres
+backups and rotation; the `.env.example` comment block; the Portainer comment) must still say
+to back it up, apart from the database backups. Deleting that advice from any one of them fails it.
 
 ## Out of scope
 

@@ -698,8 +698,10 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
   docker compose exec postgres pg_dump -U vroom -Fc vroom > ./backups/vroom-$(date +%Y%m%d).dump
   ```
 
-  Back up `PROVIDER_ENCRYPTION_KEY` too, but keep that copy apart from the dumps, as on SQLite,
-  so a leaked dump can't be decrypted.
+  Back up `PROVIDER_ENCRYPTION_KEY` too, but keep that copy apart from all the database backups
+  (dumps, snapshots and point-in-time recovery alike), as on SQLite, so a leaked backup doesn't
+  also expose the stored provider credentials. The key encrypts only those credentials: the rest
+  of a dump is readable as it stands, so guard the backups themselves as you would the database.
 
 #### Moving from SQLite
 

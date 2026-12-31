@@ -33,6 +33,19 @@ const MOVING_TAG_RULE = /type=(?:raw,value=latest|semver,pattern=\{\{major\}\}\.
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
 const KEY_KEPT_WITH_DATA =
   /\b(?:back(?:\s+\S+){0,3}\s+up|keep|store)\b[^.;:—]*\bwith the (?:database|backup|dump)/gi;
+const KEY_BACKED_UP_APART =
+  /\bback(?:\s+\S+){0,3}\s+up\b[^.;:]*\bapart from (?:all )?the database backups\b/i;
+const ENCRYPTION_KEY_PASSAGES = [
+  { source: DEPLOYMENT_GUIDE, from: '`PROVIDER_ENCRYPTION_KEY` is the AES-256-GCM', to: '\n\n' },
+  {
+    source: DEPLOYMENT_GUIDE,
+    from: '- **Backups.** The SQLite backup',
+    to: '#### Moving from SQLite',
+  },
+  { source: DEPLOYMENT_GUIDE, from: '### Rotating the encryption key', to: '\n## ' },
+  { source: ENV_EXAMPLE, from: '# AES-256-GCM key', to: 'PROVIDER_ENCRYPTION_KEY=' },
+  { source: PORTAINER, from: '# PROVIDER_ENCRYPTION_KEY=', to: '# FRONTEND_URL=' },
+];
 
 function repoFile(relative: string): string {
   return readFileSync(join(REPO_ROOT, relative), 'utf8');
@@ -43,7 +56,11 @@ function matches(text: string, pattern: RegExp): string[] {
 }
 
 function proseOf(relative: string): string {
-  return repoFile(relative)
+  return asProse(repoFile(relative));
+}
+
+function asProse(text: string): string {
+  return text
     .split('\n')
     .map((line) => line.replace(/^\s*#+/, '').trim())
     .join(' ')
@@ -185,6 +202,22 @@ describe('documented deployment examples match the backend', () => {
       advice,
       'PROVIDER_ENCRYPTION_KEY decrypts every stored provider credential: a copy kept with the ' +
         'database backups lets anyone holding a leaked backup read them. Say to keep it apart.'
+    ).toEqual([]);
+  });
+
+  test('every encryption key passage still says to back the key up apart from the backups', () => {
+    expect('Back up the new key, apart from the database backups.').toMatch(KEY_BACKED_UP_APART);
+    const silent = ENCRYPTION_KEY_PASSAGES.filter(({ source, from, to }) => {
+      const text = repoFile(source);
+      const start = text.indexOf(from);
+      expect(start, `${source} no longer has the passage starting "${from}"`).toBeGreaterThan(-1);
+      const end = text.indexOf(to, start + from.length);
+      return !KEY_BACKED_UP_APART.test(asProse(text.slice(start, end === -1 ? undefined : end)));
+    }).map(({ source, from }) => `${source}: ${from}`);
+    expect(
+      silent,
+      'losing PROVIDER_ENCRYPTION_KEY loses every stored provider credential, so each passage ' +
+        'about it must still say to back it up, apart from the database backups'
     ).toEqual([]);
   });
 
