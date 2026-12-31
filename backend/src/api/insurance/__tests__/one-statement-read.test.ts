@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { repos } from '../../../app-context';
+import { withoutUnreleasedColumns } from '../../../db/schema';
 import { countStatements } from '../../../db/statement-count';
 import {
   createTestApp,
@@ -105,6 +106,11 @@ const base = (p: Record<string, unknown> & { terms: Record<string, unknown>[] })
   };
 };
 
+const released = (policies: readonly ({ terms: object[] } | null | undefined)[]) =>
+  policies.map((p) =>
+    p ? { ...p, terms: p.terms.map((t) => withoutUnreleasedColumns('insurance_terms', t)) } : p
+  );
+
 describe('reading insurance in one statement', () => {
   test.each([
     [
@@ -125,7 +131,9 @@ describe('reading insurance in one statement', () => {
   ] as const)('matches the per-table reads for %s, in one statement', async (_, scope, legacy) => {
     const { result, statements } = await countStatements(() => readPolicies(scope()));
     expect(statements).toBe(1);
-    expect(result.policies.map((p) => base(p as never))).toEqual((await legacy()) as never);
+    expect(result.policies.map((p) => base(p as never))).toEqual(
+      released((await legacy()) as never) as never
+    );
   });
 
   test('brings the coverages, cars, drivers and discounts of the account, and nothing else', async () => {

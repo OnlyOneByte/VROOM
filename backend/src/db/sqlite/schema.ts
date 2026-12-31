@@ -1,4 +1,3 @@
-import { createId } from '@paralleldrive/cuid2';
 import { sql } from 'drizzle-orm';
 import {
   index,
@@ -29,11 +28,16 @@ import {
   TRANSFER_REMINDER_MODES,
   TRANSFER_STATUSES,
 } from '../types';
+import { cuidId } from './columns';
 
-const cuidId = () =>
-  text('id')
-    .primaryKey()
-    .$defaultFn(() => createId());
+export {
+  type CommunityStat,
+  communityNoiseKeys,
+  communityRefreshes,
+  communityReleaseMembers,
+  communityStats,
+  type NewCommunityStat,
+} from './community-schema';
 
 export const users = sqliteTable(
   'users',
@@ -246,6 +250,10 @@ export const insuranceTerms = sqliteTable(
     coverageNotes: text('coverage_notes'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+    startDay: text('start_day'),
+    endDay: text('end_day'),
+    cancelledDay: text('cancelled_day'),
+    firstDueDay: text('first_due_day'),
   },
   (table) => [
     index('it_policy_id_idx').on(table.policyId),
@@ -267,6 +275,8 @@ export const insuranceTermVehicles = sqliteTable(
     addedOn: integer('added_on', { mode: 'timestamp' }),
     removedOn: integer('removed_on', { mode: 'timestamp' }),
     lienholder: text('lienholder'),
+    addedDay: text('added_day'),
+    removedDay: text('removed_day'),
   },
   (table) => [
     primaryKey({ columns: [table.termId, table.vehicleId] }),
@@ -1064,48 +1074,6 @@ export const pushSubscriptions = sqliteTable(
   ]
 );
 
-export const communityStats = sqliteTable(
-  'community_stats',
-  {
-    id: cuidId(),
-    scope: text('scope').notNull(),
-    metric: text('metric').notNull(),
-    bucketKey: text('bucket_key').notNull(),
-    catalogModelId: text('catalog_model_id'),
-    modelYear: integer('model_year'),
-    vehicleType: text('vehicle_type'),
-    ageBand: text('age_band'),
-    region: text('region'),
-    currency: text('currency'),
-    unit: text('unit').notNull(),
-    nPublished: integer('n_published').notNull(),
-    mean: real('mean').notNull(),
-    computedAt: integer('computed_at', { mode: 'timestamp' }).notNull(),
-    schemaVersion: integer('schema_version').notNull(),
-  },
-  (table) => [uniqueIndex('community_stats_scope_bucket_idx').on(table.scope, table.bucketKey)]
-);
-
-export const communityRefreshes = sqliteTable('community_refreshes', {
-  scope: text('scope').primaryKey(),
-  refreshedAt: integer('refreshed_at', { mode: 'timestamp' }).notNull(),
-});
-
-export const communityNoiseKeys = sqliteTable('community_noise_keys', {
-  scope: text('scope').primaryKey(),
-  noiseKey: text('noise_key').notNull(),
-});
-
-export const communityReleaseMembers = sqliteTable(
-  'community_release_members',
-  {
-    scope: text('scope').notNull(),
-    bucketKey: text('bucket_key').notNull(),
-    memberTag: text('member_tag').notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.scope, table.bucketKey, table.memberTag] })]
-);
-
 export const communityCollector = sqliteTable('community_collector', {
   id: integer('id').primaryKey(),
   url: text('url').notNull(),
@@ -1248,8 +1216,6 @@ export type VehicleTransfer = typeof vehicleTransfers.$inferSelect;
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;
 
-export type CommunityStat = typeof communityStats.$inferSelect;
-export type NewCommunityStat = typeof communityStats.$inferInsert;
 export type CommunityCollectorState = typeof communityCollector.$inferSelect;
 
 export type CalendarFeed = typeof calendarFeeds.$inferSelect;
