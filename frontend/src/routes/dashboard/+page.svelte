@@ -24,7 +24,6 @@
 	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
-		ownerCurrencyMoved,
 		sharedSummaries,
 		type PeriodData
 	} from '#lib/components/dashboard/period-spend.ts';
@@ -397,27 +396,16 @@
 	const writePeriod = (shown: TimePeriod) =>
 		void replaceQuery({ period: shown === '30d' ? null : shown });
 
-	function reloadVehicles() {
-		return vehicleApi.getVehicles({ includeShared: true }).then(
-			loaded => {
-				vehicles = loaded;
-			},
-			error => logLoadFailure(error, "Couldn't refresh your vehicles")
-		);
-	}
-
 	async function handlePeriodChange(next: TimePeriod) {
 		period = next;
 		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
 		try {
-			const listed = sharedVehicles;
-			const data = await loadPeriodSpend(next, listed);
+			const data = await loadPeriodSpend(next, sharedVehicles);
 			if (isCurrent()) {
 				periodData = data;
 				shownPeriod = next;
-				if (ownerCurrencyMoved(data.shared, listed)) void reloadVehicles();
 			}
 		} catch (error) {
 			if (!isCurrent()) return;

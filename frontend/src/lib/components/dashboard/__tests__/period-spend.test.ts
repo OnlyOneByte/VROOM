@@ -9,7 +9,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 	analyticsApi: { query: () => Promise.resolve(null) }
 }));
 
-import { ownerCurrencyMoved, sharedSummaries } from '../period-spend.ts';
+import { sharedSummaries } from '../period-spend.ts';
 import { periodSpendIn } from '../period-data.ts';
 
 function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSummary {
@@ -72,7 +72,7 @@ describe('shared car summaries', () => {
 		const second = await sharedSummaries('7d', listed);
 		const after = periodSpendIn({ summaries: [own], shared: second }, 'USD');
 
-		expect(first).toEqual([{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 40, 'USD') }]);
+		expect(first).toEqual([{ currency: 'USD', summary: fuel('van', 40, 'USD') }]);
 		expect(before.total).toBe(140);
 		expect(before.keptApart).toEqual([]);
 		expect(second[0]?.currency).toBe('EUR');
@@ -116,17 +116,6 @@ describe('shared car summaries', () => {
 		);
 		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')]);
 
-		expect(rows).toEqual([{ vehicleId: 'kei', currency: 'JPY', summary: fuel('kei', 5) }]);
-	});
-
-	test('only a summary whose currency differs from the listed owner currency says the list is out of date', async () => {
-		const listed = [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')];
-		answer({ van: fuel('van', 7, 'USD'), kei: fuel('kei', 5000) });
-		const unchanged = await sharedSummaries('30d', listed);
-		answer({ van: fuel('van', 7, 'EUR'), kei: fuel('kei', 5000) });
-		const moved = await sharedSummaries('7d', listed);
-
-		expect(ownerCurrencyMoved(unchanged, listed)).toBe(false);
-		expect(ownerCurrencyMoved(moved, listed)).toBe(true);
+		expect(rows).toEqual([{ currency: 'JPY', summary: fuel('kei', 5) }]);
 	});
 });

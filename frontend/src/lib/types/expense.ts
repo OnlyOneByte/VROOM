@@ -99,6 +99,7 @@ export interface ExpenseSummary {
 	categoryBreakdown: Array<{ category: string; amount: number; count: number }>;
 	monthlyTrend: Array<{ period: string; amount: number; count: number }>;
 	costBuckets: ExpenseCostBuckets;
+	currency?: string;
 }
 
 export interface CostBucketTotals {
