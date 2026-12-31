@@ -10,6 +10,8 @@ import {
   type NewPhoto,
   odometerEntries,
   type Photo,
+  type PhotoRef,
+  photoRefs,
   photos,
   vehicles,
 } from '../../db/schema';
@@ -216,6 +218,39 @@ export class PhotoRepository {
     await this.db
       .delete(photos)
       .where(and(eq(photos.entityType, entityType), eq(photos.entityId, entityId)));
+  }
+
+  async findRefsForVehicle(vehicleId: string): Promise<PhotoRef[]> {
+    return this.db
+      .select()
+      .from(photoRefs)
+      .where(
+        inArray(
+          photoRefs.photoId,
+          this.db.select({ id: photos.id }).from(photos).where(this.vehiclePhotos(vehicleId))
+        )
+      )
+      .orderBy(asc(photoRefs.id));
+  }
+
+  async deleteForVehicle(vehicleId: string): Promise<void> {
+    await this.db.delete(photos).where(this.vehiclePhotos(vehicleId));
+  }
+
+  private vehiclePhotos(vehicleId: string): SQL | undefined {
+    const childPhotos = (entityType: string, table: typeof expenses | typeof odometerEntries) =>
+      and(
+        eq(photos.entityType, entityType),
+        inArray(
+          photos.entityId,
+          this.db.select({ id: table.id }).from(table).where(eq(table.vehicleId, vehicleId))
+        )
+      );
+    return or(
+      and(eq(photos.entityType, 'vehicle'), eq(photos.entityId, vehicleId)),
+      childPhotos('expense', expenses),
+      childPhotos('odometer_entry', odometerEntries)
+    );
   }
 
   async deleteByEntities(entityType: string, entityIds: string[]): Promise<void> {
