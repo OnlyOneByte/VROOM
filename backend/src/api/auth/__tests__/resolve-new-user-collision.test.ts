@@ -115,11 +115,11 @@ describe('resolveNewUser — UNIQUE conflict inside the insert transaction', () 
   });
 
   test('a collision with a different identity → email_exists, never a cross-account login', async () => {
-    await seedAuthUser('u-other', 'New@Example.com', 'github', 'gh-other');
+    await seedAuthUser('u-other', 'New@Example.com', 'github', 'shared-account-id');
     const before = await userCount();
 
     const result = await resolveNewUser('google', {
-      providerAccountId: 'g-new-identity',
+      providerAccountId: 'shared-account-id',
       email: 'new@example.com',
       displayName: 'New',
     });
@@ -127,7 +127,7 @@ describe('resolveNewUser — UNIQUE conflict inside the insert transaction', () 
     expect(result).toEqual({ redirect: emailExists });
     expect(await userCount(), 'the rolled-back user row must not survive').toBe(before);
     const link = await ctx.sql.get(
-      "SELECT user_id FROM user_providers WHERE domain = 'auth' AND provider_type = 'google' AND provider_account_id = 'g-new-identity'"
+      "SELECT user_id FROM user_providers WHERE domain = 'auth' AND provider_type = 'google' AND provider_account_id = 'shared-account-id'"
     );
     expect(link ?? null).toBeNull();
   });
