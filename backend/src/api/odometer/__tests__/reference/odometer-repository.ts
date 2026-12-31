@@ -181,10 +181,6 @@ export class OdometerRepository extends BaseRepository<OdometerEntry, NewOdomete
     throw new OdometerChangedError(now.updatedAt);
   }
 
-  async findIdsByVehicleId(vehicleId: string): Promise<string[]> {
-    return this.findIdsByColumn(odometerEntries.vehicleId, vehicleId);
-  }
-
   async createFromTrip(
     entry: {
       tripId: string;
