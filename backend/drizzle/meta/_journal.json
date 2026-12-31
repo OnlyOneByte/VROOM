@@ -498,6 +498,13 @@
       "when": 1798692634365,
       "tag": "0070_fk_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1798697613892,
+      "tag": "0071_vehicle_transfers_vehicle_idx",
+      "breakpoints": true
     }
   ]
 }

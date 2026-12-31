@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS `vehicle_transfers_vehicle_idx` ON `vehicle_transfers` (`vehicle_id`);
