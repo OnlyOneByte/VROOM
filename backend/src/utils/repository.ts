@@ -1,5 +1,5 @@
 import type { Column, Table } from 'drizzle-orm';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { AppDb } from '../db/handle';
 import { NotFoundError } from '../errors';
 
@@ -39,8 +39,11 @@ export abstract class RowRepository<T, TNew extends Record<string, unknown>> {
   }
 
   protected async findIdsByColumn(column: Column, value: unknown): Promise<string[]> {
-    const rows = await this.db.select().from(this.table).where(eq(column, value));
-    return rows.map((r) => (r as { id: string }).id);
+    const rows = await this.db
+      .select({ id: sql<string>`${this.table.id}` })
+      .from(this.table)
+      .where(eq(column, value));
+    return rows.map((r) => r.id);
   }
 }
 

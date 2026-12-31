@@ -74,7 +74,7 @@ import { carShareRoutes, driverRoutes } from '../drivers/routes';
 import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { withComputedBalance } from '../financing/repository';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
+import { deleteStoredPhotoObjects, deleteVehicleWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { vehiclePeople } from '../roles/vehicle-people';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
@@ -685,15 +685,7 @@ routes.delete(
 
     // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
     const splitGroupIds = await splitGroupIdsForVehicle(id, user.id);
-    await deleteWithPhotos(
-      user.id,
-      async () => [
-        { entityType: 'vehicle', entityIds: [id] },
-        { entityType: 'expense', entityIds: await repos().expenses.findIdsByVehicleId(id) },
-        { entityType: 'odometer_entry', entityIds: await repos().odometer.findIdsByVehicleId(id) },
-      ],
-      () => repos().vehicles.deleteOwned(id, user.id)
-    );
+    await deleteVehicleWithPhotos(id, user.id, () => repos().vehicles.deleteOwned(id, user.id));
 
     // Errors are logged, not thrown: the delete has already committed, and a retry would 404.
     try {
