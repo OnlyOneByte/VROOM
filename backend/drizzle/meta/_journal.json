@@ -491,6 +491,13 @@
       "when": 1798665112325,
       "tag": "0069_insurance_plain_days",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1798692634365,
+      "tag": "0070_fk_lookup_indexes",
+      "breakpoints": true
     }
   ]
 }

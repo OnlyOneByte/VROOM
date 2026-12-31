@@ -107,6 +107,36 @@ describe('the private network list', () => {
     }
   });
 
+  test('an admin policy refuses reserved unique local addresses and allows a matching neighbour', async () => {
+    const config = CONFIG as { adminEmails: string[] };
+    const before = config.adminEmails;
+    const refusedFor =
+      (policy: Awaited<ReturnType<typeof privateEndpointPolicyFor>>) => (url: string) => {
+        try {
+          assertSafeOutboundUrl(url, 'Endpoint', policy);
+          return false;
+        } catch {
+          return true;
+        }
+      };
+    try {
+      config.adminEmails = ['someone@example.com'];
+      const policies = [await privateEndpointPolicyFor(ctx.user.id)];
+      await viewOf(await save(['fd00::/8', 'fd20::/16']));
+      policies.push(await privateEndpointPolicyFor(ctx.user.id));
+      for (const policy of policies) {
+        const refused = refusedFor(policy);
+        expect(refused('http://[fd20:ce::254]/')).toBe(true);
+        expect(refused('http://[fd00:c1::a9fe:a9fe]/')).toBe(true);
+        expect(refused('http://[fd00:c1::169.254.169.254]/')).toBe(true);
+        expect(refused('http://[fd00:c1::1]/')).toBe(false);
+        expect(refused('http://[fd20:ce::253]/')).toBe(false);
+      }
+    } finally {
+      config.adminEmails = before;
+    }
+  });
+
   test('cloud metadata and link-local addresses stay refused whatever is saved', async () => {
     await viewOf(
       await save(['169.254.169.254', '169.254.0.0/16', 'metadata.google.internal', 'fe80::/10'])
