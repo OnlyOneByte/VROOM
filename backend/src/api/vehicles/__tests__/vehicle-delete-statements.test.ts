@@ -1,32 +1,56 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { appContext, repos } from '../../../app-context';
 import { expenses, odometerEntries, userProviders } from '../../../db/schema';
-import { traceStatements } from '../../../db/statement-count';
-import { createTestApp, SETUP_TIMEOUT_MS, type TestApp } from '../../../test-helpers/http-client';
+import {
+  createTestApp,
+  ON_POSTGRES,
+  SETUP_TIMEOUT_MS,
+  type TestApp,
+} from '../../../test-helpers/http-client';
 import { seedCar } from '../../../test-helpers/members';
 import { traceRequest } from '../../../test-helpers/query-trace';
-import { deleteVehicleWithPhotos } from '../../photos/photo-service';
 import { getStorageProviderRegistry } from '../../providers/domains/storage/registry';
-import { deleteVehicleOnDev, REFERENCE_SHA } from './reference/vehicle-delete-fallback';
+import { devApp, REFERENCE_SHA } from './reference/vehicle-delete-fallback';
 
+const NOW = new Date('2025-06-15T12:00:00.000Z');
 const DOOMED = 'car-doomed';
 const KEPT = 'car-kept';
+const OWNER = { id: 'delete-parity-owner', email: 'owner@parity.test', displayName: 'Owner' };
 const PROVIDER = 'prov-fake';
+const SPLIT_GROUP = 'grp-doomed-kept';
 const INSERT_CHUNK = 250;
 const SMALL_CAR = 200;
 const LARGE_CAR = 2000;
 const PARITY_CAR = 1100;
+const DELETE_PATH = `/api/v1/vehicles/${DOOMED}`;
+const SNAPSHOT_TABLES = [
+  'vehicles',
+  'expenses',
+  'odometer_entries',
+  'photos',
+  'photo_refs',
+  'reminders',
+] as const;
 
 let open: TestApp | null = null;
+const processZone = process.env.TZ;
+
+beforeEach(() => {
+  process.env.TZ = 'UTC';
+  setSystemTime(NOW);
+});
 
 afterEach(() => {
   open?.close();
   open = null;
+  setSystemTime();
+  if (processZone === undefined) delete process.env.TZ;
+  else process.env.TZ = processZone;
 });
 
 async function openApp(): Promise<TestApp> {
   open?.close();
-  open = await createTestApp();
+  open = await createTestApp(OWNER);
   return open;
 }
 
@@ -58,6 +82,43 @@ async function seedRecords(ctx: TestApp, vehicleId: string, expenseCount: number
       recordedAt: new Date(Date.UTC(2024, 5, 1 + i)),
     }))
   );
+}
+
+async function seedSplitGroup(ctx: TestApp): Promise<void> {
+  await appContext()
+    .asyncDb.insert(expenses)
+    .values(
+      [DOOMED, KEPT].map((vehicleId, i) => ({
+        id: `${vehicleId}-split`,
+        vehicleId,
+        userId: ctx.user.id,
+        createdBy: ctx.user.id,
+        category: 'maintenance',
+        date: new Date(Date.UTC(2024, 2, 1)),
+        expenseAmount: 1000 * (i + 1),
+        groupId: SPLIT_GROUP,
+        groupTotal: 3000,
+        splitMethod: 'absolute' as const,
+        updatedAt: new Date(Date.UTC(2025, 0, 1, 0, 0, i)),
+      }))
+    );
+}
+
+async function seedReminder(ctx: TestApp, id: string, vehicleIds: string[]): Promise<void> {
+  await ctx.sql.run(
+    `INSERT INTO reminders
+       (id, user_id, name, type, action_mode, frequency, trigger_mode, start_date, next_due_date,
+        is_active, expense_category, expense_amount, expense_split_config)
+     VALUES (?, ?, 'Monthly wash', 'expense', 'automatic', 'monthly', 'time', 0, 0, TRUE, 'misc', 60,
+        ?)`,
+    [id, ctx.user.id, JSON.stringify({ method: 'even', vehicleIds: [DOOMED, KEPT] })]
+  );
+  for (const vehicleId of vehicleIds) {
+    await ctx.sql.run('INSERT INTO reminder_vehicles (reminder_id, vehicle_id) VALUES (?, ?)', [
+      id,
+      vehicleId,
+    ]);
+  }
 }
 
 async function attachPhoto(
@@ -99,18 +160,29 @@ async function seedGarage(ctx: TestApp, expenseCount: number): Promise<void> {
   });
   await seedRecords(ctx, DOOMED, expenseCount);
   await seedRecords(ctx, KEPT, 3);
+  await seedSplitGroup(ctx);
+  await seedReminder(ctx, 'rm-both', [DOOMED, KEPT]);
+  await seedReminder(ctx, 'rm-doomed', [DOOMED]);
   await attachCarPhotos(ctx, DOOMED, expenseCount);
   await attachCarPhotos(ctx, KEPT, 3);
   await attachPhoto(ctx, 'odometer_entry', expenseId(DOOMED, 0), 'wrong-type-for-doomed-id');
   await attachPhoto(ctx, 'vehicle', expenseId(DOOMED, 1), 'vehicle-type-for-doomed-expense');
 }
 
-async function idsOf(ctx: TestApp, table: string): Promise<string[]> {
-  const rows = await ctx.sql.all<{ id: string }>(`SELECT id FROM ${table} ORDER BY id`);
-  return rows.map((row) => row.id);
+async function snapshot(ctx: TestApp): Promise<Record<string, unknown[]>> {
+  const tables: Record<string, unknown[]> = {};
+  for (const table of SNAPSHOT_TABLES) {
+    tables[table] = await ctx.sql.all(`SELECT * FROM ${table} ORDER BY id`);
+  }
+  tables.reminder_vehicles = await ctx.sql.all(
+    'SELECT * FROM reminder_vehicles ORDER BY reminder_id, vehicle_id'
+  );
+  return tables;
 }
 
-async function deleteAndObserve(remove: (ctx: TestApp) => Promise<unknown>) {
+type Path = 'engine default' | 'forced fallback';
+
+async function deleteAndObserve(app: 'dev' | 'new', path: Path) {
   const ctx = await openApp();
   await seedGarage(ctx, PARITY_CAR);
   const deletedFiles: string[] = [];
@@ -123,28 +195,50 @@ async function deleteAndObserve(remove: (ctx: TestApp) => Promise<unknown>) {
         },
       }) as never
   );
+  const oneStatement =
+    path === 'forced fallback'
+      ? spyOn(repos().vehicles, 'deleteInOneStatement').mockResolvedValue(null)
+      : null;
   try {
-    await remove(ctx);
+    const res =
+      app === 'dev'
+        ? await devApp.request(DELETE_PATH, {
+            method: 'DELETE',
+            headers: { Cookie: ctx.cookie, 'Sec-Fetch-Site': 'same-origin' },
+          })
+        : await ctx.authed('DELETE', DELETE_PATH);
+    return {
+      status: res.status,
+      body: await res.json(),
+      deletedFiles: deletedFiles.sort(),
+      tables: await snapshot(ctx),
+    };
   } finally {
     create.mockRestore();
+    oneStatement?.mockRestore();
   }
-  return {
-    deletedFiles: deletedFiles.sort(),
-    vehicles: await idsOf(ctx, 'vehicles'),
-    expenses: await idsOf(ctx, 'expenses'),
-    odometer: await idsOf(ctx, 'odometer_entries'),
-    photos: await idsOf(ctx, 'photos'),
-    photoRefs: await idsOf(ctx, 'photo_refs'),
-  };
 }
 
 async function traceCarDelete(expenseCount: number) {
   const ctx = await openApp();
   await seedGarage(ctx, expenseCount);
-  return traceRequest(() => ctx.authed('DELETE', `/api/v1/vehicles/${DOOMED}`), false);
+  return traceRequest(() => ctx.authed('DELETE', DELETE_PATH), false);
 }
 
 const ALL_EXPENSE_COLUMNS = /^select .*"expense_amount".* from "expenses"/i;
+const CAR_ID_SUBQUERY = (table: string) =>
+  new RegExp(`\\(select "id" from "${table}" where "${table}"\\."vehicle_id" = (\\?|\\$\\d+)\\)`);
+const PHOTO_REFS_LOOKUP =
+  /^select .* from "photo_refs" where "photo_refs"\."photo_id" in \(select/i;
+const PHOTOS_DELETE = /^delete from "photos" where/i;
+const VEHICLE_DELETE = /^delete from "vehicles" where/i;
+
+function enclosingTransaction(sql: string[], index: number): [number, number] {
+  const opened = sql.map((text, i) => (i < index && /^begin\b/i.test(text) ? i : -1));
+  const begin = Math.max(...opened);
+  const end = sql.findIndex((text, i) => i > index && /^(commit|rollback)\b/i.test(text));
+  return [begin, end];
+}
 
 describe('DELETE /api/v1/vehicles/:id statement count', () => {
   test(
@@ -161,57 +255,57 @@ describe('DELETE /api/v1/vehicles/:id statement count', () => {
   );
 });
 
-describe(`car delete deletes the same rows and files as dev (${REFERENCE_SHA.slice(0, 7)})`, () => {
+describe.skipIf(ON_POSTGRES)('the SQLite fallback of DELETE /api/v1/vehicles/:id', () => {
   test(
-    'the route',
+    'looks up and deletes the car photos by id-only subqueries inside the vehicle delete transaction',
     async () => {
-      const dev = await deleteAndObserve((ctx) => deleteVehicleOnDev(DOOMED, ctx.user.id));
-      const route = await deleteAndObserve(async (ctx) => {
-        const res = await ctx.authed('DELETE', `/api/v1/vehicles/${DOOMED}`);
-        expect(res.status, await res.text()).toBe(200);
-      });
-      expect(route).toEqual(dev);
-      expect(dev.vehicles).toEqual([KEPT]);
-      expect(dev.photos).toContain('wrong-type-for-doomed-id');
-      expect(dev.photos).toContain('vehicle-type-for-doomed-expense');
-      expect(dev.deletedFiles).toHaveLength(5);
+      const { status, sql } = await traceCarDelete(SMALL_CAR);
+      expect(status).toBe(200);
+      const lookups = sql.filter((text) => PHOTO_REFS_LOOKUP.test(text));
+      const deletes = sql.filter((text) => PHOTOS_DELETE.test(text));
+      expect([lookups.length, deletes.length]).toEqual([1, 1]);
+      for (const statement of [...lookups, ...deletes]) {
+        expect(statement).toMatch(CAR_ID_SUBQUERY('expenses'));
+        expect(statement).toMatch(CAR_ID_SUBQUERY('odometer_entries'));
+      }
+      const vehicleDelete = sql.findIndex((text) => VEHICLE_DELETE.test(text));
+      const transaction = enclosingTransaction(sql, vehicleDelete);
+      expect(sql[transaction[0]]).toMatch(/^begin immediate/i);
+      for (const photoStatement of [PHOTO_REFS_LOOKUP, PHOTOS_DELETE]) {
+        const index = sql.findIndex((text) => photoStatement.test(text));
+        expect(index).toBeLessThan(vehicleDelete);
+        expect(enclosingTransaction(sql, index)).toEqual(transaction);
+      }
     },
-    SETUP_TIMEOUT_MS * 2
-  );
-
-  test(
-    'the fallback the route takes on SQLite, run on this engine',
-    async () => {
-      const dev = await deleteAndObserve((ctx) => deleteVehicleOnDev(DOOMED, ctx.user.id));
-      const fallback = await deleteAndObserve((ctx) =>
-        deleteVehicleWithPhotos(DOOMED, ctx.user.id, () =>
-          repos().vehicles.deleteOwned(DOOMED, ctx.user.id)
-        )
-      );
-      expect(fallback).toEqual(dev);
-    },
-    SETUP_TIMEOUT_MS * 2
+    SETUP_TIMEOUT_MS
   );
 });
 
-describe('id lookups by vehicle', () => {
-  test('select only the id column and return every id for the car', async () => {
-    const ctx = await openApp();
-    await seedGarage(ctx, SMALL_CAR);
-    const lookups = {
-      expenses: () => repos().expenses.findIdsByVehicleId(DOOMED),
-      odometer_entries: () => repos().odometer.findIdsByVehicleId(DOOMED),
-    };
-    for (const [table, lookup] of Object.entries(lookups)) {
-      const { result, live } = await traceStatements(lookup);
-      const expected = await ctx.sql.all<{ id: string }>(
-        `SELECT id FROM ${table} WHERE vehicle_id = ? ORDER BY id`,
-        [DOOMED]
-      );
-      expect([...result].sort()).toEqual(expected.map((row) => row.id));
-      expect(live.sent.map((text) => text.replace(/\s+/g, ' '))).toEqual([
-        `select "id" from "${table}" where "${table}"."vehicle_id" = ${live.sent[0]?.includes('$1') ? '$1' : '?'}`,
-      ]);
-    }
-  });
+describe(`car delete matches dev (${REFERENCE_SHA.slice(0, 7)}) in response, rows and files`, () => {
+  for (const path of ['engine default', 'forced fallback'] as const) {
+    test(
+      `on the ${path} path`,
+      async () => {
+        const dev = await deleteAndObserve('dev', path);
+        const route = await deleteAndObserve('new', path);
+        expect(route).toEqual(dev);
+        expect(dev.status).toBe(200);
+        expect(dev.body).toEqual({ success: true, message: 'Vehicle deleted successfully' });
+        expect(dev.tables.vehicles?.map((row) => (row as { id: string }).id)).toEqual([KEPT]);
+        const photoIds = dev.tables.photos?.map((row) => (row as { id: string }).id);
+        expect(photoIds).toContain('wrong-type-for-doomed-id');
+        expect(photoIds).toContain('vehicle-type-for-doomed-expense');
+        expect(dev.deletedFiles).toHaveLength(5);
+        const keptLeg = dev.tables.expenses?.find(
+          (row) => (row as { id: string }).id === `${KEPT}-split`
+        ) as { group_total: number } | undefined;
+        expect(Number(keptLeg?.group_total)).toBe(2000);
+        const doomedOnly = dev.tables.reminders?.find(
+          (row) => (row as { id: string }).id === 'rm-doomed'
+        ) as { is_active: unknown } | undefined;
+        expect(Boolean(doomedOnly?.is_active)).toBe(false);
+      },
+      SETUP_TIMEOUT_MS * 2
+    );
+  }
 });

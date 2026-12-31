@@ -109,7 +109,7 @@ holding one, `export default new …Repository(...)`, or one inside a top-level 
 `this.db.transaction(async (tx) => …)` so it runs on the injected session.
 
 `RowRepository` (`utils/repository.ts`) supplies `findById`/`create`/`update` (`update` throws
-`NotFoundError` on a missing row) and the protected `findIdsByColumn`. `BaseRepository` extends it
+`NotFoundError` on a missing row). `BaseRepository` extends it
 and adds `delete`, which also throws `NotFoundError` on a missing row. Take `AppDb` (or `AppTx` /
 `AppHandle` for code that runs inside a transaction) from `db/handle.ts`, never a driver type — the alias is the seam that lets
 the same repository run on SQLite and on Postgres (`createPostgresAppContext` hands it the
