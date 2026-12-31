@@ -317,5 +317,6 @@
       "postgres": 11
     }
   },
-  "unbudgeted": []
+  "unbudgeted": [],
+  "growsWithSeed": {}
 }

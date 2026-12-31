@@ -591,6 +591,21 @@ export async function deleteWithPhotos<T>(
   return result;
 }
 
+export async function deleteVehicleWithPhotos<T>(
+  vehicleId: string,
+  userId: string,
+  deleteRows: () => Promise<T>
+): Promise<T> {
+  const refs: PhotoRef[] = [];
+  const result = await appContext().asyncDb.transaction(async () => {
+    refs.push(...(await repos().photos.findRefsForVehicle(vehicleId)));
+    await repos().photos.deleteForVehicle(vehicleId);
+    return deleteRows();
+  });
+  await deleteStoredPhotoObjects(refs, userId);
+  return result;
+}
+
 export async function deletePhotosForEntities(
   entityType: string,
   entityIds: string[],
