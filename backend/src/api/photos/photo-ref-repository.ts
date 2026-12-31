@@ -171,9 +171,7 @@ export class PhotoRefRepository {
       .select(getTableColumns(photoRefs))
       .from(photoRefs)
       .innerJoin(userProviders, eq(userProviders.id, photoRefs.providerId))
-      .where(
-        and(inArray(photoRefs.status, ['pending', 'failed']), sql`${photoRefs.retryCount} < 3`)
-      )
+      .where(sql`${photoRefs.status} IN ('pending', 'failed') AND ${photoRefs.retryCount} < 3`)
       .orderBy(
         sql`row_number() over (partition by ${userProviders.userId} order by ${photoRefs.createdAt}, ${photoRefs.id})`,
         asc(photoRefs.createdAt),

@@ -2,12 +2,15 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ValidationError } from '../../errors';
 import { blockPrivateProviderEndpoints } from '../../test-helpers/outbound';
 import {
+  ADMIN_ONLY_PRIVATE,
   ALLOW_PRIVATE,
   assertSafeOutboundUrl,
   BLOCK_PRIVATE,
   classifyAddress,
   fetchOutbound,
   outboundResolver,
+  type PrivateEndpointPolicy,
+  parsePrivateAllowlist,
   parsePrivateEndpointPolicy,
   privateEndpointPolicy,
   resolveSafeOutboundTarget,
@@ -331,6 +334,102 @@ describe('fetchOutbound', () => {
       )
     ).rejects.toThrow(ValidationError);
     expect(calls).toHaveLength(0);
+  });
+});
+
+const reservedUniqueLocal = [
+  'fd20:ce::254',
+  'fd20:00ce:0000:0000:0000:0000:0000:0254',
+  'FD20:CE::254',
+  'fd00:c1::a9fe:a9fe',
+  'fd00:c1::169.254.169.254',
+  'fd00:00c1:0:0:0:0:a9fe:a9fe',
+];
+
+const neighbouringUniqueLocal = [
+  'fd20:ce::253',
+  'fd20:ce::255',
+  'fd20:ce::1:254',
+  'fd20:cf::254',
+  'fd00:c1::a9fe:a9ff',
+  'fd00:c1::1',
+  'fd00:c2::a9fe:a9fe',
+  'fd00::a9fe:a9fe',
+];
+
+const reservedUrls = [
+  'http://[fd20:ce::254]/',
+  'http://[fd20:00ce:0000:0000:0000:0000:0000:0254]/',
+  'https://[fd20:ce::254]:443/',
+  'http://[fd00:c1::a9fe:a9fe]/',
+  'http://[fd00:c1::169.254.169.254]/',
+  'https://[fd00:c1::a9fe:a9fe]:8443/',
+];
+
+const neighbourUrls = [
+  'http://[fd20:ce::253]/',
+  'http://[fd20:cf::254]/',
+  'http://[fd00:c1::a9fe:a9ff]/',
+  'http://[fd00:c1::1]/',
+];
+
+function refusedAsNonPublic(raw: string, policy: PrivateEndpointPolicy): boolean {
+  try {
+    assertSafeOutboundUrl(raw, 'S3', policy);
+    return false;
+  } catch (error) {
+    return error instanceof ValidationError && error.message === 'S3 must point to a public host';
+  }
+}
+
+describe('reserved addresses inside the unique local range', () => {
+  test('are forbidden while their neighbours stay private', () => {
+    for (const address of reservedUniqueLocal) {
+      expect([address, classifyAddress(address)]).toEqual([address, 'forbidden']);
+    }
+    for (const address of neighbouringUniqueLocal) {
+      expect([address, classifyAddress(address)]).toEqual([address, 'private']);
+    }
+  });
+
+  const policies: [string, PrivateEndpointPolicy][] = [
+    ['allow all', ALLOW_PRIVATE],
+    ['the allow keyword', parsePrivateEndpointPolicy('allow', false)],
+    ['a range list', parsePrivateEndpointPolicy('fd00::/8', false)],
+    ['the whole unique local range', parsePrivateEndpointPolicy('fc00::/7', false)],
+    [
+      'exact entries',
+      parsePrivateEndpointPolicy('fd20:ce::254, fd00:c1::a9fe:a9fe, [fd20:ce::254]:443', false),
+    ],
+    ['a stored list', parsePrivateAllowlist(['fd00::/8', 'fd20::/16'])],
+    ['the admin-only policy', ADMIN_ONLY_PRIVATE],
+    ['the default block', BLOCK_PRIVATE],
+  ];
+
+  test.each(policies)('are refused as URLs under %s', (_name, policy) => {
+    for (const raw of reservedUrls) {
+      expect([raw, refusedAsNonPublic(raw, policy)]).toEqual([raw, true]);
+    }
+  });
+
+  test('are refused when a name resolves to them, even with private targets allowed', async () => {
+    for (const address of ['fd20:ce::254', 'fd00:c1::a9fe:a9fe']) {
+      outboundResolver.lookup = async () => ['10.0.0.5', address];
+      await expect(
+        resolveSafeOutboundTarget('http://nas.lan', 'S3', ALLOW_PRIVATE)
+      ).rejects.toThrow('S3 must point to a public host');
+    }
+  });
+
+  test('leave neighbouring private URLs allowed by a matching rule and refused by default', () => {
+    const rangeList = parsePrivateEndpointPolicy('fd00::/8', false);
+    for (const raw of neighbourUrls) {
+      expect(() => assertSafeOutboundUrl(raw, 'S3', ALLOW_PRIVATE)).not.toThrow();
+      expect(() => assertSafeOutboundUrl(raw, 'S3', rangeList)).not.toThrow();
+      expect(() => assertSafeOutboundUrl(raw, 'S3', BLOCK_PRIVATE)).toThrow(
+        "this server doesn't allow private network addresses"
+      );
+    }
   });
 });
 
