@@ -101,13 +101,17 @@ export const vehicles = sqliteTable(
   ]
 );
 
+function requiredVehicleRef() {
+  return text('vehicle_id')
+    .notNull()
+    .references(() => vehicles.id, { onDelete: 'cascade' });
+}
+
 export const vehicleDrivers = sqliteTable(
   'vehicle_drivers',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
     name: text('name').notNull(),
     color: text('color'),
@@ -117,6 +121,7 @@ export const vehicleDrivers = sqliteTable(
   },
   (table) => [
     index('vehicle_drivers_vehicle_idx').on(table.vehicleId),
+    index('vehicle_drivers_user_idx').on(table.userId),
     uniqueIndex('vehicle_drivers_vehicle_user_idx')
       .on(table.vehicleId, table.userId)
       .where(sql`${table.userId} IS NOT NULL`),
@@ -133,9 +138,7 @@ export const driverBackfills = sqliteTable(
   'driver_backfills',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     mode: text('mode').notNull(),
     entries: text('entries', { mode: 'json' }).$type<BackfilledEntry[]>().notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -149,9 +152,7 @@ export const vehicleFinancing = sqliteTable(
   'vehicle_financing',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     financingType: text('financing_type').notNull().default('loan'),
     provider: text('provider').notNull(),
     originalAmount: integer('original_amount').notNull(),
@@ -267,9 +268,7 @@ export const insuranceTermVehicles = sqliteTable(
     termId: text('term_id')
       .notNull()
       .references(() => insuranceTerms.id, { onDelete: 'cascade' }),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     position: integer('position').notNull().default(0),
     premiumAmount: integer('premium_amount'),
     addedOn: integer('added_on', { mode: 'timestamp' }),
@@ -363,9 +362,7 @@ export const expenses = sqliteTable(
   'expenses',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     category: text('category').notNull(),
     tags: text('tags', { mode: 'json' }).$type<string[]>(),
     date: integer('date', { mode: 'timestamp' }).notNull(),
@@ -406,6 +403,7 @@ export const expenses = sqliteTable(
     index('expenses_group_idx').on(table.groupId),
     index('expenses_source_idx').on(table.sourceType, table.sourceId),
     index('expenses_created_by_idx').on(table.createdBy),
+    index('expenses_paid_by_driver_idx').on(table.paidByDriverId),
     uniqueIndex('expenses_user_client_idx')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
@@ -555,9 +553,7 @@ export const odometerEntries = sqliteTable(
   'odometer_entries',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -578,6 +574,7 @@ export const odometerEntries = sqliteTable(
   (table) => [
     index('odometer_vehicle_date_idx').on(table.vehicleId, table.recordedAt),
     index('odometer_user_date_idx').on(table.userId, table.recordedAt),
+    index('odometer_driver_idx').on(table.driverId),
     uniqueIndex('odometer_user_client_idx')
       .on(table.userId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
@@ -588,9 +585,7 @@ export const trips = sqliteTable(
   'trips',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -618,6 +613,7 @@ export const trips = sqliteTable(
   (table) => [
     index('trips_vehicle_date_idx').on(table.vehicleId, table.tripDate),
     index('trips_user_date_idx').on(table.userId, table.tripDate),
+    index('trips_driver_idx').on(table.driverId),
   ]
 );
 
@@ -625,9 +621,7 @@ export const tripDrafts = sqliteTable(
   'trip_drafts',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -644,16 +638,17 @@ export const tripDrafts = sqliteTable(
     clientId: text('client_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
-  (table) => [uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId)]
+  (table) => [
+    uniqueIndex('trip_drafts_vehicle_idx').on(table.vehicleId),
+    index('trip_drafts_driver_idx').on(table.driverId),
+  ]
 );
 
 export const tripCheckins = sqliteTable(
   'trip_checkins',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -672,6 +667,9 @@ export const tripCheckins = sqliteTable(
   },
   (table) => [
     index('trip_checkins_trip_time_idx').on(table.tripId, table.recordedAt),
+    index('trip_checkins_vehicle_idx').on(table.vehicleId),
+    index('trip_checkins_user_idx').on(table.userId),
+    index('trip_checkins_created_by_idx').on(table.createdBy),
     uniqueIndex('trip_checkins_trip_client_idx')
       .on(table.tripId, table.clientId)
       .where(sql`${table.clientId} IS NOT NULL`),
@@ -779,9 +777,7 @@ export const reminderVehicles = sqliteTable(
     reminderId: text('reminder_id')
       .notNull()
       .references(() => reminders.id, { onDelete: 'cascade' }),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
   },
   (table) => [
     primaryKey({ columns: [table.reminderId, table.vehicleId] }),
@@ -820,9 +816,7 @@ export const vehicleShares = sqliteTable(
   'vehicle_shares',
   {
     id: cuidId(),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     ownerId: text('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -857,9 +851,7 @@ export const shareNotifications = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    vehicleId: text('vehicle_id')
-      .notNull()
-      .references(() => vehicles.id, { onDelete: 'cascade' }),
+    vehicleId: requiredVehicleRef(),
     kind: text('kind', { enum: SHARE_NOTIFICATION_KINDS }).notNull(),
     vehicleName: text('vehicle_name').notNull(),
     personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
