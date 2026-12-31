@@ -65,7 +65,7 @@ function sqliteLeadingColumns(db: Database, table: string): Set<string> {
 
 function sqliteForeignKeys(db: Database): ForeignKeyLead[] {
   const tables = db
-    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'")
     .all() as { name: string }[];
   return tables.flatMap(({ name }) => {
     const leads = sqliteLeadingColumns(db, name);
@@ -119,6 +119,20 @@ function describeEngine(name: string, open: () => Promise<{ engine: Engine; clos
 
     test('every allowlisted column is still an unindexed foreign key, so the list only shrinks', async () => {
       expect(staleEntries(await engine.foreignKeys())).toEqual([]);
+    });
+
+    test('an allowlisted column that gains a plain index is reported as stale', async () => {
+      await engine.exec(
+        'CREATE INDEX probe_partial_idx ON trip_drafts (user_id) WHERE user_id IS NOT NULL'
+      );
+      expect(staleEntries(await engine.foreignKeys())).toEqual([]);
+      await engine.exec('CREATE INDEX probe_stale_idx ON trip_drafts (user_id)');
+      expect(staleEntries(await engine.foreignKeys())).toEqual(['trip_drafts.user_id']);
+    });
+
+    test('a table whose name only resembles the reserved sqlite_ prefix is checked', async () => {
+      await engine.exec('CREATE TABLE sqlite3_imports (user_id text REFERENCES users (id))');
+      expect(unlistedGaps(await engine.foreignKeys())).toEqual(['sqlite3_imports.user_id']);
     });
 
     test('a column whose plain index is dropped is reported', async () => {
