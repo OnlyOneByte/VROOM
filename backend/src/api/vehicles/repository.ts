@@ -30,10 +30,11 @@ import {
 } from '../../db/schema';
 import type { SplitConfig } from '../../db/types';
 import { DatabaseError, NotFoundError, VehicleChangedError } from '../../errors';
+import { chunk } from '../../utils/chunk';
 import { logger } from '../../utils/logger';
 import { BaseRepository } from '../../utils/repository';
 import { ownedVehiclesScope } from '../../utils/vehicle-access';
-import { nextUpdatedAt } from '../expenses/updated-at';
+import { nextUpdatedAt, nextUpdatedAtFor } from '../expenses/updated-at';
 import {
   absoluteTotalAfterPrune,
   pruneVehicleFromSplitConfig,
@@ -228,6 +229,36 @@ export class VehicleRepository extends BaseRepository<Vehicle, NewVehicle> {
       )
       .returning();
     return rows[0] ?? null;
+  }
+
+  async splitGroupIdsOnVehicle(vehicleId: string, userId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ groupId: expenses.groupId })
+      .from(expenses)
+      .where(
+        and(
+          eq(expenses.vehicleId, vehicleId),
+          eq(expenses.userId, userId),
+          isNotNull(expenses.groupId)
+        )
+      );
+    return rows.map((r) => r.groupId).filter((groupId): groupId is string => groupId !== null);
+  }
+
+  async shrinkSplitGroupsToSurvivingLegs(userId: string, groupIds: string[]): Promise<void> {
+    for (const batch of chunk(groupIds)) {
+      const legs = and(eq(expenses.userId, userId), inArray(expenses.groupId, batch));
+      await this.db.transaction(async (tx) => {
+        await tx
+          .update(expenses)
+          .set({
+            groupTotal: sql`(SELECT sum(legs.expense_amount) FROM ${expenses} AS legs
+            WHERE legs.group_id = ${expenses.groupId} AND legs.user_id = ${expenses.userId})`,
+            updatedAt: await nextUpdatedAtFor(tx, legs),
+          })
+          .where(legs);
+      });
+    }
   }
 
   async deleteOwned(vehicleId: string, ownerId: string): Promise<void> {

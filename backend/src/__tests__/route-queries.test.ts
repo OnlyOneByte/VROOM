@@ -29,7 +29,7 @@ const TOLERATED: Record<string, number> = {
   'api/shares/routes.ts': 4,
   'api/signup/routes.ts': 3,
   'api/sync/routes.ts': 2,
-  'api/vehicles/routes.ts': 7,
+  'api/vehicles/routes.ts': 5,
 };
 
 function routeFiles(dir: string = SRC_ROOT): string[] {

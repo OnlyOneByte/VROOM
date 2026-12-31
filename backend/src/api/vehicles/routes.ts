@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, or } from 'drizzle-orm';
 import { createInsertSchema } from 'drizzle-zod';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -42,8 +42,6 @@ import {
 } from '../../permissions/grants';
 import { DEFAULT_UNIT_PREFERENCES, parseUnitPreferences, type UnitPreferences } from '../../types';
 import { getPeriodStartDate, sortExpensesByDate } from '../../utils/calculations';
-import { chunk } from '../../utils/chunk';
-import { logger } from '../../utils/logger';
 import {
   boundedDollarsToCents,
   minorUnitScale,
@@ -71,15 +69,14 @@ import { catalogModelMatchesMake, isCatalogModel } from '../../utils/vehicle-cat
 import { calculateVehicleStats } from '../../utils/vehicle-stats';
 import { carShareAccess, withoutOwnerIds } from '../drivers/attribution';
 import { carShareRoutes, driverRoutes } from '../drivers/routes';
-import { nextUpdatedAtFor } from '../expenses/updated-at';
 import { expectedUpdatedAtSchema } from '../expenses/validation';
 import { withComputedBalance } from '../financing/repository';
-import { deleteStoredPhotoObjects, deleteWithPhotos } from '../photos/photo-service';
 import { reminderTriggerService } from '../reminders/trigger-service';
 import { vehiclePeople } from '../roles/vehicle-people';
 import { currencyAtCheck, moneyScaleAtCheck } from '../settings/money-scale';
 import { DEFAULT_CURRENCY } from '../settings/repository';
 import { photoRoutes } from './photo-routes';
+import { deleteOwnedVehicle } from './vehicle-delete';
 
 const routes = new Hono();
 
@@ -628,90 +625,13 @@ routes.put(
   }
 );
 
-// Must run before the vehicle delete: the FK cascade removes the legs.
-async function splitGroupIdsForVehicle(vehicleId: string, userId: string): Promise<string[]> {
-  const rows = await appContext()
-    .asyncDb.selectDistinct({ groupId: expenses.groupId })
-    .from(expenses)
-    .where(
-      and(
-        eq(expenses.vehicleId, vehicleId),
-        eq(expenses.userId, userId),
-        isNotNull(expenses.groupId)
-      )
-    );
-  return rows.map((r) => r.groupId).filter((groupId): groupId is string => groupId !== null);
-}
-
-async function shrinkSplitGroupsToSurvivingLegs(userId: string, groupIds: string[]): Promise<void> {
-  const db = appContext().asyncDb;
-  // SQLite caps bound parameters, and inArray binds one per id: keep batches small.
-  for (const batch of chunk(groupIds)) {
-    const legs = and(eq(expenses.userId, userId), inArray(expenses.groupId, batch));
-    await db.transaction(async (tx) => {
-      await tx
-        .update(expenses)
-        .set({
-          groupTotal: sql`(SELECT sum(legs.expense_amount) FROM ${expenses} AS legs
-            WHERE legs.group_id = ${expenses.groupId} AND legs.user_id = ${expenses.userId})`,
-          updatedAt: await nextUpdatedAtFor(tx, legs),
-        })
-        .where(legs);
-    });
-  }
-}
-
 routes.delete(
   '/:id',
   zValidator('param', commonSchemas.idParam),
   authorize(vehicleParam('id')),
   async (c) => {
-    const user = c.get('user');
-    const { id } = c.req.valid('param');
-
-    const deleted = await repos().vehicles.deleteInOneStatement(id, user.id);
-    if (deleted) {
-      await deleteStoredPhotoObjects(deleted.refs, user.id, deleted.providers);
-      try {
-        await repos().vehicles.cleanUpAfterDeleteInOneStatement(id, user.id, deleted);
-      } catch (error) {
-        logger.error('Post-delete vehicle cleanup failed (vehicle already deleted)', {
-          vehicleId: id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return c.json({ success: true, message: 'Vehicle deleted successfully' });
-    }
-
-    // Photos have no FK: the vehicle cascade would orphan them, so delete them before the row goes.
-    const splitGroupIds = await splitGroupIdsForVehicle(id, user.id);
-    await deleteWithPhotos(
-      user.id,
-      async () => [
-        { entityType: 'vehicle', entityIds: [id] },
-        { entityType: 'expense', entityIds: await repos().expenses.findIdsByVehicleId(id) },
-        { entityType: 'odometer_entry', entityIds: await repos().odometer.findIdsByVehicleId(id) },
-      ],
-      () => repos().vehicles.deleteOwned(id, user.id)
-    );
-
-    // Errors are logged, not thrown: the delete has already committed, and a retry would 404.
-    try {
-      await shrinkSplitGroupsToSurvivingLegs(user.id, splitGroupIds);
-      // Split configs are JSON with no FK: prune deleted legs or reminders will target them.
-      await repos().reminders.pruneSplitConfigsForDeletedVehicle(user.id, id);
-      await repos().reminders.deactivateVehicleless(user.id);
-    } catch (error) {
-      logger.error('Post-delete vehicle cleanup failed (vehicle already deleted)', {
-        vehicleId: id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
-    return c.json({
-      success: true,
-      message: 'Vehicle deleted successfully',
-    });
+    await deleteOwnedVehicle(c.req.valid('param').id, c.get('user').id);
+    return c.json({ success: true, message: 'Vehicle deleted successfully' });
   }
 );
 
