@@ -158,6 +158,7 @@ src/api/expenses/__tests__/split-repository.property.test.ts
 src/api/expenses/__tests__/split-writes-parity.test.ts
 src/api/expenses/__tests__/stale-write.test.ts
 src/api/expenses/__tests__/summary-cost-buckets.test.ts
+src/api/expenses/__tests__/summary-currency.test.ts
 src/api/expenses/__tests__/summary-http.test.ts
 src/api/expenses/__tests__/summary-parity.test.ts
 src/api/expenses/__tests__/update-clear-description.test.ts

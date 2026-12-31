@@ -23,7 +23,6 @@ import type { Resource } from '../../permissions/resolve';
 import {
   expenseDollarsToCents,
   expenseFromApi,
-  expenseSummaryToApi,
   expenseToApi,
   minorUnitScale,
 } from '../../utils/money';
@@ -99,11 +98,13 @@ import {
   importAccount,
   odometerCheck,
   oneStatementEdit,
+  ownerCurrencyAtCheck,
   payerChange,
   requireSplitWriteAccess,
   scaleOf,
   splitFromApi,
   storedExpense,
+  summaryInCurrency,
   targetUnitsResolver,
   vehicleResource,
 } from './service';
@@ -548,9 +549,11 @@ routes.get(
       timeZone,
     });
 
+    const currency = await ownerCurrencyAtCheck(c, scope.userId, vehicleId);
+
     return c.json({
       success: true,
-      data: expenseSummaryToApi(summary, await moneyScaleAtCheck(c, scope.userId, vehicleId)),
+      data: summaryInCurrency(summary, currency),
     });
   }
 );
@@ -594,10 +597,7 @@ routes.get(
 
     const scope = await resolveExpenseReadScope(vehicleId, user.id, c);
     const isSharedExport = scope.userId !== user.id;
-    const currency =
-      currencyAtCheck(c, scope.userId, vehicleId) ||
-      (await repos().preferences.getByUserId(scope.userId))?.currencyUnit ||
-      'USD';
+    const currency = await ownerCurrencyAtCheck(c, scope.userId, vehicleId);
     const scale = minorUnitScale(currency);
     const [rows, vehicles, sharedVehicles] = await Promise.all([
       repos().expenses.findAll({
