@@ -7,7 +7,6 @@ import { appContext } from '../../../app-context';
 import * as dialect from '../../../db/dialect';
 import type { PhotoRef } from '../../../db/schema';
 import { errorHandler, optionalAuth } from '../../../middleware';
-import { activityChecksSettled } from '../../../middleware/activity';
 import { assignServerRole, shareRoleId } from '../../../permissions/grants';
 import { routeGuard } from '../../../permissions/route-guard';
 import {
@@ -195,15 +194,6 @@ async function tables(ctx: TestApp): Promise<Record<string, unknown>> {
 
 type Call = (s: Seeded) => { cookie: string; method: string; path: string; body?: unknown };
 
-const APP_BOOKKEEPING =
-  /^(select .+ from "user_preferences" where "user_preferences"\."user_id" = (\$1|\?) limit (\$2|\?)|select "id", "provider_type" from "user_providers" where "user_providers"\."user_id" = (\$1|\?)|insert into "(user_preferences|sync_state)" )/;
-
-function routeStatements(sql: string[]): number {
-  let end = sql.length;
-  while (end > 0 && APP_BOOKKEEPING.test(sql[end - 1] ?? '')) end--;
-  return end;
-}
-
 async function run(mode: Mode, call: Call): Promise<Outcome & { before: Record<string, unknown> }> {
   const s = await seeded();
   const before = await tables(s.ctx);
@@ -216,17 +206,15 @@ async function run(mode: Mode, call: Call): Promise<Outcome & { before: Record<s
   let response: Response | undefined;
   const trace = await traceRequest(async () => {
     response = await sendSweepCall(app, cookie, method, path, body === undefined ? {} : { body });
-    await activityChecksSettled();
     return response.clone() as Response;
   }, false);
-  const routeEnd = mode === 'dev' ? trace.sql.length : routeStatements(trace.sql);
   const outcome = {
     status: trace.status,
     body: byId(await (response as Response).json()),
     tables: await tables(s.ctx),
     storageDeletes: storageDeletes.sort(),
-    roundTrips: trace.roundTrips - (trace.sql.length - routeEnd),
-    sql: trace.sql.slice(0, routeEnd),
+    roundTrips: trace.roundTrips,
+    sql: trace.sql,
     before,
   };
   s.ctx.close();

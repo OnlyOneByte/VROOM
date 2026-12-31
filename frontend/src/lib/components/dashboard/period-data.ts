@@ -126,17 +126,36 @@ function keptApartByCurrency(rows: SharedSummary[]): KeptApartSpend[] {
 		.map(([currency, amount]) => ({ currency, amount }));
 }
 
+export interface PeriodSpendInCurrency extends PeriodSpend {
+	currency: string;
+	keptApart: KeptApartSpend[];
+	currencyByVehicle: Map<string, string>;
+}
+
+function currencyByVehicle(rows: SharedSummary[]): Map<string, string> {
+	const tags = new Map<string, string>();
+	for (const { currency, summary } of rows) {
+		if (!currency) continue;
+		for (const row of summary.costBuckets?.byVehicle ?? []) tags.set(row.vehicleId, currency);
+	}
+	return tags;
+}
+
 export function periodSpendIn(
 	data: Pick<PeriodData, 'summaries' | 'shared'>,
-	currency: string
-): PeriodSpend & { keptApart: KeptApartSpend[] } {
+	viewerCurrency: string
+): PeriodSpendInCurrency {
+	const currency = data.summaries.find(summary => summary.currency)?.currency ?? viewerCurrency;
 	const inCurrency = (row: SharedSummary) => (row.currency ?? currency) === currency;
 	const apart = data.shared.filter(row => !inCurrency(row));
+	const owned = data.summaries.map(summary => ({ currency: summary.currency, summary }));
 	return {
 		...combinePeriodSpend(
 			[...data.summaries, ...data.shared.filter(inCurrency).map(row => row.summary)],
 			apart.map(row => row.summary)
 		),
-		keptApart: keptApartByCurrency(apart)
+		currency,
+		keptApart: keptApartByCurrency(apart),
+		currencyByVehicle: currencyByVehicle([...owned, ...data.shared])
 	};
 }

@@ -102,6 +102,8 @@ const ROADSTER_IN_YEN: SharedSummaryFor = () => summary(SHARED_ROADSTER.id, 5000
 const TRANSIT_MOVES_TO_EUROS: SharedSummaryFor = period =>
 	period === '7d' ? summary(SHARED_TRANSIT.id, 90, 'EUR') : summary(SHARED_TRANSIT.id, 40, 'USD');
 
+const TRANSIT_ALREADY_IN_EUROS: SharedSummaryFor = () => summary(SHARED_TRANSIT.id, 90, 'EUR');
+
 async function seed(page: Page, shared: Vehicle, sharedSummaryFor: SharedSummaryFor) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
 	await mockApi(page, { vehicles: [OWN_CAMRY, shared] });
@@ -207,7 +209,37 @@ for (const theme of ['light', 'dark'] as const) {
 				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
 					'€90.00 on cars shared with you, kept in EUR so not in this total'
 				);
+				await expect(transit).toContainText('€90.00');
+				await expect(transit).not.toContainText('$90.00');
 				await capture(page, testInfo, `dashboard-period-eur-summary-kept-apart-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("on a fresh load the shared car's row reads in its summary's currency, not the vehicle list's", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_ALREADY_IN_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$100.00', { exact: true })).toBeVisible();
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'€90.00 on cars shared with you, kept in EUR so not in this total'
+				);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('€90.00');
+				await expect(transit).not.toContainText('$90.00');
+				await capture(page, testInfo, `dashboard-fresh-load-eur-summary-row-${label}`);
 
 				const overflow = await page.evaluate(
 					() => document.documentElement.scrollWidth - document.documentElement.clientWidth

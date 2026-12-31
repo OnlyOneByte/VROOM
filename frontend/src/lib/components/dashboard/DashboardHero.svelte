@@ -20,6 +20,7 @@
 		previousTotal: number | null;
 		buckets: BucketAmounts;
 		keptApart?: KeptApartSpend[];
+		currency?: string;
 		runningPerDistance: number | null;
 		runningScope?: string | null;
 		distanceLabel: string;
@@ -35,6 +36,7 @@
 		previousTotal,
 		buckets,
 		keptApart = [],
+		currency,
 		runningPerDistance,
 		runningScope = null,
 		distanceLabel,
@@ -130,7 +132,10 @@
 	aria-busy={isLoading}
 >
 	<div class="space-y-4">
-		<HeroFigure label={phrases.label} value={isLoading ? '\u00a0' : formatCurrency(total)}>
+		<HeroFigure
+			label={phrases.label}
+			value={isLoading ? '\u00a0' : formatCurrency(total, currency)}
+		>
 			{#snippet action()}
 				{@render periodChip()}
 			{/snippet}
@@ -203,7 +208,7 @@
 									{BUCKET_LABELS[bucket]}
 								</span>
 								<span class="text-xl font-semibold text-foreground tabular-nums">
-									{formatCurrency(buckets[bucket], undefined, 0)}
+									{formatCurrency(buckets[bucket], currency, 0)}
 								</span>
 							</li>
 						{/each}

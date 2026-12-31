@@ -32,8 +32,8 @@ function fuelSummary(vehicleId: string, amount: number): ExpenseSummary {
 }
 
 function heroProps(spend: ReturnType<typeof periodSpendIn>) {
-	const { total, previousTotal, buckets, keptApart } = spend;
-	return { ...BASE, total, previousTotal, buckets, keptApart };
+	const { total, previousTotal, buckets, keptApart, currency } = spend;
+	return { ...BASE, total, previousTotal, buckets, keptApart, currency };
 }
 
 const BASE = {
@@ -184,6 +184,26 @@ describe('DashboardHero', () => {
 		expect(screen.getByText('$107.00')).toHaveClass('text-4xl');
 		expect(screen.getByTestId('dashboard-kept-apart').children).toHaveLength(1);
 		expect(screen.getByTestId('dashboard-kept-apart').textContent).toContain('¥5,000');
+	});
+
+	test("the total and its split read in the owned summary's currency, with a shared car in the cached setting's kept apart", () => {
+		const spend = periodSpendIn(
+			{
+				summaries: [{ ...fuelSummary('own', 100), currency: 'EUR' }],
+				shared: [{ currency: 'USD', summary: fuelSummary('van', 40) }]
+			},
+			'USD'
+		);
+		render(DashboardHero, { props: heroProps(spend) });
+
+		expect(screen.getByText('€100.00')).toHaveClass('text-4xl');
+		expect(screen.queryByText('$140.00')).toBeNull();
+		expect(screen.getByTestId('dashboard-kept-apart').textContent?.trim()).toBe(
+			'$40.00 on cars shared with you, kept in USD so not in this total'
+		);
+		expect(screen.getAllByRole('list')[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+			'Ownership €0 Fuel & charging €100 Upkeep €0'
+		);
 	});
 
 	test('with no other-currency cars there is no kept-apart line', () => {

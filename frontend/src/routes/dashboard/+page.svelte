@@ -185,7 +185,7 @@
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null,
-				currency: v.ownerCurrency
+				currency: spend.currencyByVehicle.get(v.id) ?? v.ownerCurrency
 			};
 		});
 	});
@@ -448,6 +448,7 @@
 		previousTotal={spend.previousTotal}
 		buckets={spend.buckets}
 		keptApart={spend.keptApart}
+		currency={spend.currency}
 		runningPerDistance={periodData.perDistance?.totals.perDistance ?? null}
 		runningScope={sharedVehicles.length > 0 ? m.dash_running_scope_yours() : null}
 		{distanceLabel}

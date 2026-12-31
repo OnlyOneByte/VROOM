@@ -110,6 +110,32 @@ describe('shared car summaries', () => {
 		expect(spend.keptApart).toEqual([{ currency: 'JPY', amount: 5000 }]);
 	});
 
+	test("an owned summary in another currency than the cached setting sets the total's currency, and a shared car in the setting's currency is kept apart", async () => {
+		answer({ van: fuel('van', 40, 'USD') });
+		const rows = await sharedSummaries('7d', [sharedCar('van', 'USD')]);
+		const spend = periodSpendIn({ summaries: [fuel('own', 100, 'EUR')], shared: rows }, 'USD');
+
+		expect(spend.currency).toBe('EUR');
+		expect(spend.total).toBe(100);
+		expect(spend.keptApart).toEqual([{ currency: 'USD', amount: 40 }]);
+	});
+
+	test("without a reported currency the owned total is in the viewer's setting", () => {
+		const spend = periodSpendIn({ summaries: [fuel('own', 100)], shared: [] }, 'NZD');
+
+		expect(spend.currency).toBe('NZD');
+	});
+
+	test("each car's spend is tagged with the currency of the summary that reported it, not the vehicle list's", async () => {
+		answer({ van: fuel('van', 90, 'EUR'), kei: fuel('kei', 5000) });
+		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')]);
+		const spend = periodSpendIn({ summaries: [fuel('own', 100, 'USD')], shared: rows }, 'USD');
+
+		expect(spend.currencyByVehicle.get('van')).toBe('EUR');
+		expect(spend.currencyByVehicle.get('kei')).toBe('JPY');
+		expect(spend.currencyByVehicle.get('own')).toBe('USD');
+	});
+
 	test('a car whose summary fails is left out', async () => {
 		getExpenseSummary.mockImplementation(({ vehicleId }: { vehicleId: string }) =>
 			vehicleId === 'van' ? Promise.reject(new Error('offline')) : Promise.resolve(fuel('kei', 5))
