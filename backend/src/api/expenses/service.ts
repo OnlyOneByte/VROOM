@@ -5,7 +5,6 @@ import { ValidationError } from '../../errors';
 import { expenseAtCheck } from '../../middleware';
 import { byCreatedThenInserted, loadResolver, readableCarsAtCheck } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import SHARED_CURRENCIES from '../../shared-currencies.json';
 import {
   expenseSummaryToApi,
   minorUnitScale,
@@ -128,7 +127,7 @@ export async function ownerCurrencyAtCheck(
   );
 }
 
-const ISO_CURRENCIES = new Set(SHARED_CURRENCIES.currencies);
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 
 export function summaryInCurrency(
   summary: ExpenseSummary,

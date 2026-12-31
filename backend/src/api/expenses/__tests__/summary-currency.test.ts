@@ -110,12 +110,12 @@ describe('expense summary currency', () => {
     expect(await summaryOf(asB)).toMatchObject({ totalAmount: 0, currency: 'GBP' });
   });
 
-  test('a restored currency name that is not an ISO code is left out, at the same scale', async () => {
+  async function summariesWithStoredCurrency(currencyUnit: string) {
     const vehicleId = await carWithExpense();
     await shareWithB(vehicleId);
     await appContext()
       .asyncDb.update(userPreferences)
-      .set({ currencyUnit: 'Euro' })
+      .set({ currencyUnit })
       .where(eq(userPreferences.userId, ctx.user.id));
 
     const calls: [RequestFn, string][] = [
@@ -123,12 +123,35 @@ describe('expense summary currency', () => {
       [ctx.authed, `&vehicleId=${vehicleId}`],
       [asB, `&vehicleId=${vehicleId}`],
     ];
+    const summaries: (SummaryBody & { query: string })[] = [];
     for (const [request, query] of calls) {
-      const summary = await summaryOf(request, query);
-      expect({ query, totalAmount: summary.totalAmount }).toEqual({ query, totalAmount: 75 });
+      summaries.push({ query, ...(await summaryOf(request, query)) });
+    }
+    return summaries;
+  }
+
+  test('a restored currency name that is not an ISO code is left out, at the same scale', async () => {
+    for (const summary of await summariesWithStoredCurrency('Euro')) {
+      expect({ query: summary.query, totalAmount: summary.totalAmount }).toEqual({
+        query: summary.query,
+        totalAmount: 75,
+      });
       expect(summary).not.toHaveProperty('currency');
     }
   });
+
+  test.each(['IQD', 'HRK'])(
+    'a saved ISO code the settings list no longer offers (%s) is still reported, at the same scale',
+    async (code) => {
+      for (const { query, totalAmount, currency } of await summariesWithStoredCurrency(code)) {
+        expect({ query, totalAmount, currency }).toEqual({
+          query,
+          totalAmount: 75,
+          currency: code,
+        });
+      }
+    }
+  );
 
   test('adding the currency sends no extra statement on the warm summary paths', async () => {
     const vehicleId = await carWithExpense();
