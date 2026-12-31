@@ -114,21 +114,22 @@ describe('resolveNewUser — UNIQUE conflict inside the insert transaction', () 
     expect(share.shared_with_id).toBe('u-winner');
   });
 
-  test.skip('a collision with a different identity → email_exists, never a cross-account login (flaky vr-83be)', async () => {
-    await seedAuthUser('u-other', 'other@example.com', 'github', 'shared-account-id');
-    await ctx.sql.run(
-      'CREATE UNIQUE INDEX temp_one_account_id ON user_providers (provider_account_id)'
+  test('a collision with a different identity → email_exists, never a cross-account login', async () => {
+    await seedAuthUser('u-other', 'New@Example.com', 'github', 'gh-other');
+    const before = await userCount();
+
+    const result = await resolveNewUser('google', {
+      providerAccountId: 'g-new-identity',
+      email: 'new@example.com',
+      displayName: 'New',
+    });
+
+    expect(result).toEqual({ redirect: emailExists });
+    expect(await userCount(), 'the rolled-back user row must not survive').toBe(before);
+    const link = await ctx.sql.get(
+      "SELECT user_id FROM user_providers WHERE domain = 'auth' AND provider_type = 'google' AND provider_account_id = 'g-new-identity'"
     );
-    try {
-      const result = await resolveNewUser('google', {
-        providerAccountId: 'shared-account-id',
-        email: 'new@example.com',
-        displayName: 'New',
-      });
-      expect(result).toEqual({ redirect: emailExists });
-    } finally {
-      await ctx.sql.run('DROP INDEX temp_one_account_id');
-    }
+    expect(link ?? null).toBeNull();
   });
 
   test('a non-UNIQUE failure propagates even when its message mentions UNIQUE', async () => {
