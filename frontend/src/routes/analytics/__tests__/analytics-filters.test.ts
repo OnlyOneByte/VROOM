@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 const mocks = vi.hoisted(() => ({
@@ -58,17 +58,22 @@ beforeEach(() => {
 	mocks.getSummary.mockResolvedValue(SUMMARY);
 });
 
+afterEach(() => {
+	vi.useRealTimers();
+});
+
 describe('analytics filter bar', () => {
 	test('the URL range and cars reach the summary request and the buttons', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 11, 31, 12));
 		mocks.url = new URL('https://vroom.test/analytics?range=3m&cars=rav4,gone');
 		render(Page);
 
 		await waitFor(() => expect(mocks.getSummary).toHaveBeenCalled());
 		const params = mocks.getSummary.mock.calls.at(-1)?.[0];
 		expect(params.vehicleIds).toEqual(['rav4']);
-		const now = new Date();
-		const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
-		expect(params.startDate).toBe(Math.floor(threeMonthsAgo.getTime() / 1000));
+		const lastDayOfSeptember = new Date(2026, 8, 30);
+		expect(params.startDate).toBe(Math.floor(lastDayOfSeptember.getTime() / 1000));
 		expect(await screen.findByRole('button', { name: /Last 3 months/ })).toBeTruthy();
 		expect(screen.getByRole('button', { name: /Cars\s*Family/ })).toBeTruthy();
 	});

@@ -104,12 +104,16 @@ const TRANSIT_MOVES_TO_EUROS: SharedSummaryFor = period =>
 
 async function seed(page: Page, shared: Vehicle, sharedSummaryFor: SharedSummaryFor) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
-	await mockApi(page, { vehicles: [OWN_CAMRY, shared] });
+	const listed: Vehicle[] = [OWN_CAMRY, shared];
+	await mockApi(page, { vehicles: listed });
 	await page.route('**/api/v1/expenses/summary**', route => {
 		const params = new URL(route.request().url()).searchParams;
-		return params.get('vehicleId') === shared.id
-			? fulfillData(route, sharedSummaryFor(params.get('period') ?? '30d'))
-			: fulfillData(route, summary(OWN_CAMRY.id, 100));
+		if (params.get('vehicleId') !== shared.id) {
+			return fulfillData(route, summary(OWN_CAMRY.id, 100));
+		}
+		const sharedSummary = sharedSummaryFor(params.get('period') ?? '30d');
+		if (sharedSummary.currency) listed[1] = { ...shared, ownerCurrency: sharedSummary.currency };
+		return fulfillData(route, sharedSummary);
 	});
 	await page.route('**/api/v1/analytics/query**', route => fulfillData(route, EMPTY_QUERY));
 	await page.route('**/api/v1/insurance', route => fulfillData(route, [KIWI_POLICY]));
@@ -190,6 +194,11 @@ for (const theme of ['light', 'dark'] as const) {
 				const hero = page.getByTestId('dashboard-hero');
 				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
 				await expect(page.getByTestId('dashboard-kept-apart')).toHaveCount(0);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('$40.00');
 				await capture(page, testInfo, `dashboard-period-usd-summary-${label}`);
 
 				await page.getByRole('combobox', { name: /^Period:/ }).click();
@@ -201,6 +210,8 @@ for (const theme of ['light', 'dark'] as const) {
 				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
 					'€90.00 on cars shared with you, kept in EUR so not in this total'
 				);
+				await expect(transit).toContainText('€90.00');
+				await expect(transit).not.toContainText('$90.00');
 				await capture(page, testInfo, `dashboard-period-eur-summary-kept-apart-${label}`);
 
 				const overflow = await page.evaluate(
