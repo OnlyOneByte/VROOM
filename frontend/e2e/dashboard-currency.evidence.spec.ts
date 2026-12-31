@@ -27,6 +27,16 @@ const SHARED_ROADSTER = {
 	updatedAt: '2024-01-01T12:00:00.000Z'
 } satisfies Vehicle;
 
+const SHARED_TRANSIT = {
+	...SHARED_ROADSTER,
+	id: 'vehicle-transit',
+	userId: 'owner-ana',
+	make: 'Ford',
+	model: 'Transit',
+	ownerCurrency: 'USD',
+	sharedAccess: { level: 'viewer', sharedBy: 'Ana', shareId: 's-transit' }
+} satisfies Vehicle;
+
 const LAST_COVERED_DAY = new Date('2026-06-01T03:00:00.000Z');
 const END_DATE_AT_LOCAL_NOON = '2026-06-01T00:00:00.000Z';
 
@@ -55,8 +65,9 @@ const KIWI_POLICY = {
 	updatedAt: '2025-06-02T12:00:00.000Z'
 };
 
-function summary(vehicleId: string, amount: number) {
+function summary(vehicleId: string, amount: number, currency?: string) {
 	return {
+		...(currency ? { currency } : {}),
 		totalAmount: amount,
 		expenseCount: 1,
 		monthlyAverage: amount,
@@ -84,13 +95,20 @@ const EMPTY_QUERY = {
 	compare: null
 };
 
-async function seed(page: Page) {
+type SharedSummaryFor = (period: string) => ReturnType<typeof summary>;
+
+const ROADSTER_IN_YEN: SharedSummaryFor = () => summary(SHARED_ROADSTER.id, 5000);
+
+const TRANSIT_MOVES_TO_EUROS: SharedSummaryFor = period =>
+	period === '7d' ? summary(SHARED_TRANSIT.id, 90, 'EUR') : summary(SHARED_TRANSIT.id, 40, 'USD');
+
+async function seed(page: Page, shared: Vehicle, sharedSummaryFor: SharedSummaryFor) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
-	await mockApi(page, { vehicles: [OWN_CAMRY, SHARED_ROADSTER] });
+	await mockApi(page, { vehicles: [OWN_CAMRY, shared] });
 	await page.route('**/api/v1/expenses/summary**', route => {
-		const vehicleId = new URL(route.request().url()).searchParams.get('vehicleId');
-		return vehicleId === SHARED_ROADSTER.id
-			? fulfillData(route, summary(SHARED_ROADSTER.id, 5000))
+		const params = new URL(route.request().url()).searchParams;
+		return params.get('vehicleId') === shared.id
+			? fulfillData(route, sharedSummaryFor(params.get('period') ?? '30d'))
 			: fulfillData(route, summary(OWN_CAMRY.id, 100));
 	});
 	await page.route('**/api/v1/analytics/query**', route => fulfillData(route, EMPTY_QUERY));
@@ -122,12 +140,12 @@ for (const theme of ['light', 'dark'] as const) {
 					theme
 				);
 				await addSessionCookie(context);
-				await seed(page);
 			});
 
 			test('the dashboard total leaves out the JPY car and shows it apart in yen', async ({
 				page
 			}, testInfo) => {
+				await seed(page, SHARED_ROADSTER, ROADSTER_IN_YEN);
 				await page.goto('/dashboard');
 				const html = page.locator('html');
 				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
@@ -160,7 +178,39 @@ for (const theme of ['light', 'dark'] as const) {
 				expect(overflow).toBeLessThanOrEqual(0);
 			});
 
+			test("a period change labels and totals the shared car by its summary's currency", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_MOVES_TO_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveCount(0);
+				await capture(page, testInfo, `dashboard-period-usd-summary-${label}`);
+
+				await page.getByRole('combobox', { name: /^Period:/ }).click();
+				await page.getByRole('option', { name: '7 days', exact: true }).click();
+				await expect(page).toHaveURL(/\/dashboard\?period=7d$/);
+
+				await expect(hero.getByText('$100.00', { exact: true })).toBeVisible();
+				await expect(hero).not.toContainText('$190.00');
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'€90.00 on cars shared with you, kept in EUR so not in this total'
+				);
+				await capture(page, testInfo, `dashboard-period-eur-summary-kept-apart-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
 			test('the Vehicles list formats each car in its own currency', async ({ page }, testInfo) => {
+				await seed(page, SHARED_ROADSTER, ROADSTER_IN_YEN);
 				await page.goto('/vehicles');
 				const rows = page.getByTestId('garage-row');
 				await expect(rows.filter({ hasText: 'Daily Driver' })).toContainText('$100');
