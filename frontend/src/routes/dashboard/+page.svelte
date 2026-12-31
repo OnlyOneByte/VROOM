@@ -29,6 +29,7 @@
 	} from '#lib/components/dashboard/period-spend.ts';
 	import {
 		attentionItems,
+		currencyByVehicle,
 		periodSpendIn,
 		highestMonth,
 		PERIOD_PHRASES,
@@ -164,6 +165,7 @@
 		return vehicleRows.some(row => owned.has(row.id) && row.runningPerDistance === null);
 	});
 	let spend = $derived(periodSpendIn(periodData, settingsStore.settings?.currencyUnit ?? 'USD'));
+	let vehicleCurrencies = $derived(currencyByVehicle(periodData));
 	let distanceUnit = $derived<DistanceUnit>(settingsStore.unitPreferences.distanceUnit);
 	let distanceLabel = $derived(getDistanceUnitLabel(distanceUnit, true));
 
@@ -185,7 +187,7 @@
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null,
-				currency: spend.currencyByVehicle.get(v.id) ?? v.ownerCurrency,
+				currency: vehicleCurrencies.get(v.id) ?? v.ownerCurrency,
 				runningCurrency: v.ownerCurrency
 			};
 		});

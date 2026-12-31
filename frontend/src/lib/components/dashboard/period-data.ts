@@ -130,17 +130,6 @@ function keptApartByCurrency(rows: SharedSummary[]): KeptApartSpend[] {
 export interface PeriodSpendInCurrency extends PeriodSpend {
 	currency: string;
 	keptApart: KeptApartSpend[];
-	currencyByVehicle: Map<string, string>;
-}
-
-function currencyByVehicle(owned: ExpenseSummary[], shared: SharedSummary[]): Map<string, string> {
-	const tags = new Map<string, string>();
-	for (const { currency, costBuckets } of owned) {
-		if (!currency) continue;
-		for (const row of costBuckets?.byVehicle ?? []) tags.set(row.vehicleId, currency);
-	}
-	for (const { vehicleId, currency } of shared) if (currency) tags.set(vehicleId, currency);
-	return tags;
 }
 
 export function periodSpendIn(
@@ -156,7 +145,6 @@ export function periodSpendIn(
 			apart.map(row => row.summary)
 		),
 		currency,
-		keptApart: keptApartByCurrency(apart),
-		currencyByVehicle: currencyByVehicle(data.summaries, data.shared)
+		keptApart: keptApartByCurrency(apart)
 	};
 }

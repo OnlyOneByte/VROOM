@@ -11,6 +11,7 @@ vi.mock('#lib/services/analytics-api.ts', () => ({
 
 import { sharedSummaries } from '../period-spend.ts';
 import { periodSpendIn } from '../period-data.ts';
+import { currencyByVehicle } from '../dashboard-data.ts';
 
 function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSummary {
 	return {
@@ -142,19 +143,20 @@ describe('shared car summaries', () => {
 	test("each car's spend is tagged with the currency of the summary that reported it, not the vehicle list's", async () => {
 		answer({ van: fuel('van', 90, 'EUR'), kei: fuel('kei', 5000) });
 		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')]);
-		const spend = periodSpendIn({ summaries: [fuel('own', 100, 'USD')], shared: rows }, 'USD');
+		const tags = currencyByVehicle({ summaries: [fuel('own', 100, 'USD')], shared: rows });
 
-		expect(spend.currencyByVehicle.get('van')).toBe('EUR');
-		expect(spend.currencyByVehicle.get('kei')).toBe('JPY');
-		expect(spend.currencyByVehicle.get('own')).toBe('USD');
+		expect(tags.get('van')).toBe('EUR');
+		expect(tags.get('kei')).toBe('JPY');
+		expect(tags.get('own')).toBe('USD');
 	});
 
 	test("a shared car whose summary succeeds with no expense rows is still tagged with that summary's currency", async () => {
 		answer({ van: noExpenses('EUR') });
 		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD')]);
-		const spend = periodSpendIn({ summaries: [fuel('own', 100, 'USD')], shared: rows }, 'USD');
+		const data = { summaries: [fuel('own', 100, 'USD')], shared: rows };
+		const spend = periodSpendIn(data, 'USD');
 
-		expect(spend.currencyByVehicle.get('van')).toBe('EUR');
+		expect(currencyByVehicle(data).get('van')).toBe('EUR');
 		expect(spend.byVehicle.has('van')).toBe(false);
 		expect(spend.total).toBe(100);
 		expect(spend.keptApart).toEqual([]);
