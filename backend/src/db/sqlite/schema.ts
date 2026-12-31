@@ -28,7 +28,7 @@ import {
   TRANSFER_REMINDER_MODES,
   TRANSFER_STATUSES,
 } from '../types';
-import { cuidId } from './columns';
+import { booleanFlag, cuidId } from './columns';
 
 export {
   type CommunityStat,
@@ -71,8 +71,8 @@ export const vehicles = sqliteTable(
     year: integer('year').notNull(),
     vehicleType: text('vehicle_type').notNull().default('gas'),
     vehicleKind: text('vehicle_kind').notNull().default('car'),
-    trackFuel: integer('track_fuel', { mode: 'boolean' }).notNull().default(true),
-    trackCharging: integer('track_charging', { mode: 'boolean' }).notNull().default(false),
+    trackFuel: booleanFlag('track_fuel', true),
+    trackCharging: booleanFlag('track_charging', false),
     licensePlate: text('license_plate'),
     nickname: text('nickname'),
     vin: text('vin'),
@@ -84,7 +84,7 @@ export const vehicles = sqliteTable(
       .notNull()
       .default(DEFAULT_UNIT_PREFERENCES),
     catalogModelId: text('catalog_model_id'),
-    carShareEnabled: integer('car_share_enabled', { mode: 'boolean' }).notNull().default(false),
+    carShareEnabled: booleanFlag('car_share_enabled', false),
     carShareRules: text('car_share_rules', { mode: 'json' }).$type<Record<string, unknown>>(),
     archivedAt: integer('archived_at', { mode: 'timestamp' }),
     soldAt: integer('sold_at', { mode: 'timestamp' }),
@@ -168,7 +168,7 @@ export const vehicleFinancing = sqliteTable(
     excessMileageFee: integer('excess_mileage_fee'),
     interestMethod: text('interest_method').notNull().default('monthly'),
     firstPaymentDate: integer('first_payment_date', { mode: 'timestamp' }),
-    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    isActive: booleanFlag('is_active', true),
     endDate: integer('end_date', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
@@ -187,7 +187,7 @@ export const insurancePolicies = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     company: text('company').notNull(),
-    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    isActive: booleanFlag('is_active', true),
     notes: text('notes'),
     policyNumber: text('policy_number'),
     agentName: text('agent_name'),
@@ -196,7 +196,7 @@ export const insurancePolicies = sqliteTable(
     claimsPhone: text('claims_phone'),
     roadsidePhone: text('roadside_phone'),
     portalUrl: text('portal_url'),
-    renewalReminder: integer('renewal_reminder', { mode: 'boolean' }).notNull().default(false),
+    renewalReminder: booleanFlag('renewal_reminder', false),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -212,7 +212,7 @@ export const insurancePolicyDrivers = sqliteTable(
       .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     relationship: text('relationship'),
-    excluded: integer('excluded', { mode: 'boolean' }).notNull().default(false),
+    excluded: booleanFlag('excluded', false),
     position: integer('position').notNull().default(0),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
@@ -299,7 +299,7 @@ export const insuranceCoverages = sqliteTable(
     limitPerDay: integer('limit_per_day'),
     deductible: integer('deductible'),
     label: text('label'),
-    fromBefore: integer('from_before', { mode: 'boolean' }).notNull().default(false),
+    fromBefore: booleanFlag('from_before', false),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -375,7 +375,7 @@ export const expenses = sqliteTable(
     volume: real('volume'),
     fuelType: text('fuel_type'),
     chargerType: text('charger_type', { enum: CHARGER_TYPES }),
-    missedFillup: integer('missed_fillup', { mode: 'boolean' }).notNull().default(false),
+    missedFillup: booleanFlag('missed_fillup', false),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -451,9 +451,9 @@ export const userPreferences = sqliteTable('user_preferences', {
   themePreference: text('theme_preference').notNull().default('default'),
   language: text('language'),
   businessMileageRate: real('business_mileage_rate').notNull().default(0),
-  autoBackupEnabled: integer('auto_backup_enabled', { mode: 'boolean' }).notNull().default(false),
+  autoBackupEnabled: booleanFlag('auto_backup_enabled', false),
   backupFrequency: text('backup_frequency').notNull().default('weekly'),
-  syncOnInactivity: integer('sync_on_inactivity', { mode: 'boolean' }).notNull().default(true),
+  syncOnInactivity: booleanFlag('sync_on_inactivity', true),
   syncInactivityMinutes: integer('sync_inactivity_minutes').notNull().default(5),
   storageConfig: text('storage_config', { mode: 'json' })
     .$type<StorageConfig>()
@@ -464,17 +464,15 @@ export const userPreferences = sqliteTable('user_preferences', {
   providerDefaults: text('provider_defaults', { mode: 'json' })
     .$type<ProviderDefaults>()
     .default({}),
-  communityStatsOptIn: integer('community_stats_opt_in', { mode: 'boolean' })
-    .notNull()
-    .default(false),
+  communityStatsOptIn: booleanFlag('community_stats_opt_in', false),
   communityStatsConsentedAt: integer('community_stats_consented_at', { mode: 'timestamp' }),
   communityRegion: text('community_region'),
-  locationEnabled: integer('location_enabled', { mode: 'boolean' }).notNull().default(false),
+  locationEnabled: booleanFlag('location_enabled', false),
   locationConsentedAt: integer('location_consented_at', { mode: 'timestamp' }),
   locationPrecision: text('location_precision', { enum: LOCATION_PRECISIONS })
     .notNull()
     .default('exact'),
-  locationAutoTag: integer('location_auto_tag', { mode: 'boolean' }).notNull().default(false),
+  locationAutoTag: booleanFlag('location_auto_tag', false),
   locationRetentionDays: integer('location_retention_days').default(90),
   checkinSettings: text('checkin_settings', { mode: 'json' })
     .$type<CheckinSettings>()
@@ -506,7 +504,7 @@ export const sessions = sqliteTable(
     device: text('device'),
     network: text('network'),
     signInMethod: text('sign_in_method'),
-    installedApp: integer('installed_app', { mode: 'boolean' }).notNull().default(false),
+    installedApp: booleanFlag('installed_app', false),
   },
   (table) => [index('sessions_user_idx').on(table.userId)]
 );
@@ -688,7 +686,7 @@ export const photos = sqliteTable(
     fileName: text('file_name').notNull(),
     mimeType: text('mime_type').notNull(),
     fileSize: integer('file_size').notNull(),
-    isCover: integer('is_cover', { mode: 'boolean' }).notNull().default(false),
+    isCover: booleanFlag('is_cover', false),
     sortOrder: integer('sort_order').notNull().default(0),
     createdBy: text('created_by'),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
@@ -756,7 +754,7 @@ export const reminders = sqliteTable(
     expenseAmount: integer('expense_amount'),
     expenseDescription: text('expense_description'),
     expenseSplitConfig: text('expense_split_config', { mode: 'json' }).$type<SplitConfig>(),
-    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    isActive: booleanFlag('is_active', true),
     lastTriggeredAt: integer('last_triggered_at', { mode: 'timestamp' }),
     createdBy: text('created_by'),
     clientId: text('client_id'),
@@ -797,7 +795,7 @@ export const reminderNotifications = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     dueDate: integer('due_date', { mode: 'timestamp' }),
     dueOdometer: integer('due_odometer'),
-    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    isRead: booleanFlag('is_read', false),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
   },
@@ -856,7 +854,7 @@ export const shareNotifications = sqliteTable(
     vehicleName: text('vehicle_name').notNull(),
     personId: text('person_id').references(() => users.id, { onDelete: 'set null' }),
     level: text('level'),
-    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    isRead: booleanFlag('is_read', false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -879,7 +877,7 @@ export const deletionStorageNotices = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     photoCount: integer('photo_count').notNull(),
     dueAt: integer('due_at', { mode: 'timestamp' }).notNull(),
-    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
+    isRead: booleanFlag('is_read', false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -903,13 +901,11 @@ export const vehicleTransfers = sqliteTable(
     fromUserId: text('from_user_id').references(() => users.id, { onDelete: 'set null' }),
     toUserId: text('to_user_id').references(() => users.id, { onDelete: 'set null' }),
     status: text('status', { enum: TRANSFER_STATUSES }).notNull().default('pending'),
-    oldOwnerStays: integer('old_owner_stays', { mode: 'boolean' }).notNull().default(false),
-    copyRoles: integer('copy_roles', { mode: 'boolean' }).notNull().default(true),
+    oldOwnerStays: booleanFlag('old_owner_stays', false),
+    copyRoles: booleanFlag('copy_roles', true),
     reminders: text('reminders', { enum: TRANSFER_REMINDER_MODES }).notNull().default('copy'),
-    copyInsuranceCosts: integer('copy_insurance_costs', { mode: 'boolean' })
-      .notNull()
-      .default(false),
-    copyPhotos: integer('copy_photos', { mode: 'boolean' }).notNull().default(false),
+    copyInsuranceCosts: booleanFlag('copy_insurance_costs', false),
+    copyPhotos: booleanFlag('copy_photos', false),
     expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
     decidedAt: integer('decided_at', { mode: 'timestamp' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
@@ -918,6 +914,7 @@ export const vehicleTransfers = sqliteTable(
     uniqueIndex('vehicle_transfers_pending_idx').on(table.vehicleId).where(sql`status = 'pending'`),
     index('vehicle_transfers_to_idx').on(table.toUserId, table.status),
     index('vehicle_transfers_from_idx').on(table.fromUserId, table.status),
+    index('vehicle_transfers_vehicle_idx').on(table.vehicleId),
   ]
 );
 
@@ -943,7 +940,7 @@ export const roles = sqliteTable(
     key: text('key'),
     name: text('name').notNull(),
     color: text('color'),
-    builtIn: integer('built_in', { mode: 'boolean' }).notNull().default(false),
+    builtIn: booleanFlag('built_in', false),
     ownerUserId: text('owner_user_id').references(() => users.id, { onDelete: 'cascade' }),
     createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
