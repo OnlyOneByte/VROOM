@@ -149,7 +149,9 @@ async function attachCarPhotos(ctx: TestApp, vehicleId: string, expenseCount: nu
   await attachPhoto(ctx, 'odometer_entry', odometerId(vehicleId, 1), `${vehicleId}-po1`);
 }
 
-async function seedGarage(ctx: TestApp, expenseCount: number): Promise<void> {
+type CarFixture = 'exact expense count' | 'with split group';
+
+async function seedGarage(ctx: TestApp, expenseCount: number, fixture: CarFixture): Promise<void> {
   await appContext().asyncDb.insert(userProviders).values({
     id: PROVIDER,
     userId: ctx.user.id,
@@ -160,7 +162,7 @@ async function seedGarage(ctx: TestApp, expenseCount: number): Promise<void> {
   });
   await seedRecords(ctx, DOOMED, expenseCount);
   await seedRecords(ctx, KEPT, 3);
-  await seedSplitGroup(ctx);
+  if (fixture === 'with split group') await seedSplitGroup(ctx);
   await seedReminder(ctx, 'rm-both', [DOOMED, KEPT]);
   await seedReminder(ctx, 'rm-doomed', [DOOMED]);
   await attachCarPhotos(ctx, DOOMED, expenseCount);
@@ -184,7 +186,7 @@ type Path = 'engine default' | 'forced fallback';
 
 async function deleteAndObserve(app: 'dev' | 'new', path: Path) {
   const ctx = await openApp();
-  await seedGarage(ctx, PARITY_CAR);
+  await seedGarage(ctx, PARITY_CAR, 'with split group');
   const deletedFiles: string[] = [];
   const create = spyOn(getStorageProviderRegistry(), 'createProviderInstance').mockImplementation(
     async () =>
@@ -221,8 +223,10 @@ async function deleteAndObserve(app: 'dev' | 'new', path: Path) {
 
 async function traceCarDelete(expenseCount: number) {
   const ctx = await openApp();
-  await seedGarage(ctx, expenseCount);
-  return traceRequest(() => ctx.authed('DELETE', DELETE_PATH), false);
+  await seedGarage(ctx, expenseCount, 'exact expense count');
+  const onCar = await ctx.sql.all('SELECT id FROM expenses WHERE vehicle_id = ?', [DOOMED]);
+  const trace = await traceRequest(() => ctx.authed('DELETE', DELETE_PATH), false);
+  return { ...trace, expensesOnCar: onCar.length };
 }
 
 const ALL_EXPENSE_COLUMNS = /^select .*"expense_amount".* from "expenses"/i;
@@ -233,11 +237,13 @@ const PHOTO_REFS_LOOKUP =
 const PHOTOS_DELETE = /^delete from "photos" where/i;
 const VEHICLE_DELETE = /^delete from "vehicles" where/i;
 
-function enclosingTransaction(sql: string[], index: number): [number, number] {
-  const opened = sql.map((text, i) => (i < index && /^begin\b/i.test(text) ? i : -1));
-  const begin = Math.max(...opened);
-  const end = sql.findIndex((text, i) => i > index && /^(commit|rollback)\b/i.test(text));
-  return [begin, end];
+const TRANSACTION_BOUNDARY = /^(begin|commit|rollback)\b/i;
+
+function openTransactionAt(sql: string[], index: number) {
+  const boundaries = sql.flatMap((text, i) => (TRANSACTION_BOUNDARY.test(text) ? [i] : []));
+  const begin = boundaries.filter((i) => i < index).at(-1) ?? -1;
+  const end = boundaries.find((i) => i > index) ?? -1;
+  return { begin, opener: sql[begin] ?? '', end, closer: sql[end] ?? '' };
 }
 
 describe('DELETE /api/v1/vehicles/:id statement count', () => {
@@ -246,12 +252,33 @@ describe('DELETE /api/v1/vehicles/:id statement count', () => {
     async () => {
       const small = await traceCarDelete(SMALL_CAR);
       const large = await traceCarDelete(LARGE_CAR);
+      expect([small.expensesOnCar, large.expensesOnCar]).toEqual([SMALL_CAR, LARGE_CAR]);
       expect([small.status, large.status]).toEqual([200, 200]);
       expect(large.statements, JSON.stringify(large.repeated)).toBe(small.statements);
       expect(large.roundTrips).toBe(small.roundTrips);
       expect(large.sql.filter((text) => ALL_EXPENSE_COLUMNS.test(text))).toEqual([]);
     },
     SETUP_TIMEOUT_MS * 2
+  );
+});
+
+describe('expense ids by vehicle', () => {
+  test(
+    'come from an id-only select and are every expense on the car',
+    async () => {
+      const ctx = await openApp();
+      await seedRecords(ctx, DOOMED, 3);
+      await seedRecords(ctx, KEPT, 2);
+      let ids: string[] = [];
+      const { sql } = await traceRequest(async () => {
+        ids = await repos().expenses.findIdsByVehicleId(DOOMED);
+        return new Response(null);
+      }, false);
+      expect(ids.sort()).toEqual([0, 1, 2].map((i) => expenseId(DOOMED, i)));
+      expect(sql).toHaveLength(1);
+      expect(sql[0]).toMatch(/^select "id" from "expenses" where/i);
+    },
+    SETUP_TIMEOUT_MS
   );
 });
 
@@ -269,12 +296,13 @@ describe.skipIf(ON_POSTGRES)('the SQLite fallback of DELETE /api/v1/vehicles/:id
         expect(statement).toMatch(CAR_ID_SUBQUERY('odometer_entries'));
       }
       const vehicleDelete = sql.findIndex((text) => VEHICLE_DELETE.test(text));
-      const transaction = enclosingTransaction(sql, vehicleDelete);
-      expect(sql[transaction[0]]).toMatch(/^begin immediate/i);
+      const transaction = openTransactionAt(sql, vehicleDelete);
+      expect(transaction.opener).toMatch(/^begin immediate\b/i);
+      expect(transaction.closer).toMatch(/^commit\b/i);
       for (const photoStatement of [PHOTO_REFS_LOOKUP, PHOTOS_DELETE]) {
         const index = sql.findIndex((text) => photoStatement.test(text));
         expect(index).toBeLessThan(vehicleDelete);
-        expect(enclosingTransaction(sql, index)).toEqual(transaction);
+        expect(openTransactionAt(sql, index)).toEqual(transaction);
       }
     },
     SETUP_TIMEOUT_MS

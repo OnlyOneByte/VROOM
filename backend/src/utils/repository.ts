@@ -1,12 +1,12 @@
 import type { Column, Table } from 'drizzle-orm';
 import { eq } from 'drizzle-orm';
-import type { AppDb } from '../db/handle';
+import type { AppColumn, AppDb } from '../db/handle';
 import { NotFoundError } from '../errors';
 
 export abstract class RowRepository<T, TNew extends Record<string, unknown>> {
   constructor(
     protected db: AppDb,
-    protected table: Table & { id: Column }
+    protected table: Table & { id: AppColumn }
   ) {}
 
   async findById(id: string): Promise<T | null> {
@@ -36,6 +36,14 @@ export abstract class RowRepository<T, TNew extends Record<string, unknown>> {
     }
 
     return result[0] as T;
+  }
+
+  protected async findIdsByColumn(column: Column, value: unknown): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: this.table.id })
+      .from(this.table)
+      .where(eq(column, value));
+    return rows.map((r) => r.id as string);
   }
 }
 

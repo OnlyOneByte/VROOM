@@ -539,6 +539,10 @@ export class ExpenseRepository extends RowRepository<Expense, NewExpense> {
       .orderBy(asc(expenses.date));
   }
 
+  async findIdsByVehicleId(vehicleId: string): Promise<string[]> {
+    return this.findIdsByColumn(expenses.vehicleId, vehicleId);
+  }
+
   private groupOwnedBy(groupId: string, userId: string): SQL | undefined {
     return and(eq(expenses.groupId, groupId), eq(expenses.userId, userId));
   }
