@@ -23,7 +23,6 @@ import type { Resource } from '../../permissions/resolve';
 import {
   expenseDollarsToCents,
   expenseFromApi,
-  expenseSummaryToApi,
   expenseToApi,
   minorUnitScale,
 } from '../../utils/money';
@@ -105,6 +104,7 @@ import {
   scaleOf,
   splitFromApi,
   storedExpense,
+  summaryInCurrency,
   targetUnitsResolver,
   vehicleResource,
 } from './service';
@@ -553,7 +553,7 @@ routes.get(
 
     return c.json({
       success: true,
-      data: { ...expenseSummaryToApi(summary, minorUnitScale(currency)), currency },
+      data: summaryInCurrency(summary, currency),
     });
   }
 );

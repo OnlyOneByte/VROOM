@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { appContext } from '../../../app-context';
+import { userPreferences } from '../../../db/schema';
 import { traceStatements } from '../../../db/statement-count';
 import {
   createTestApp,
@@ -105,6 +108,26 @@ describe('expense summary currency', () => {
     });
     expect(await summaryOf(ctx.authed)).toMatchObject({ totalAmount: 75, currency: 'JPY' });
     expect(await summaryOf(asB)).toMatchObject({ totalAmount: 0, currency: 'GBP' });
+  });
+
+  test('a restored currency name that is not an ISO code is left out, at the same scale', async () => {
+    const vehicleId = await carWithExpense();
+    await shareWithB(vehicleId);
+    await appContext()
+      .asyncDb.update(userPreferences)
+      .set({ currencyUnit: 'Euro' })
+      .where(eq(userPreferences.userId, ctx.user.id));
+
+    const calls: [RequestFn, string][] = [
+      [ctx.authed, ''],
+      [ctx.authed, `&vehicleId=${vehicleId}`],
+      [asB, `&vehicleId=${vehicleId}`],
+    ];
+    for (const [request, query] of calls) {
+      const summary = await summaryOf(request, query);
+      expect({ query, totalAmount: summary.totalAmount }).toEqual({ query, totalAmount: 75 });
+      expect(summary).not.toHaveProperty('currency');
+    }
   });
 
   test('adding the currency sends no extra statement on the warm summary paths', async () => {

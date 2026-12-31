@@ -5,7 +5,13 @@ import { ValidationError } from '../../errors';
 import { expenseAtCheck } from '../../middleware';
 import { byCreatedThenInserted, loadResolver, readableCarsAtCheck } from '../../permissions/grants';
 import type { Resource } from '../../permissions/resolve';
-import { minorUnitScale, parsedToMinor, splitConfigFromApi } from '../../utils/money';
+import SHARED_CURRENCIES from '../../shared-currencies.json';
+import {
+  expenseSummaryToApi,
+  minorUnitScale,
+  parsedToMinor,
+  splitConfigFromApi,
+} from '../../utils/money';
 import { type VehicleAccess, vehicleAccess, writesFinancials } from '../../utils/vehicle-access';
 import { assertMayClearDriver, attributedDriver } from '../drivers/attribution';
 import { currencyAtCheck } from '../settings/money-scale';
@@ -13,6 +19,7 @@ import { DEFAULT_CURRENCY } from '../settings/repository';
 import { vehicleNameKey } from './import-csv';
 import type { TargetUnitsResolver } from './import-mapping';
 import type { SeenExpense } from './move-guards';
+import type { ExpenseSummary } from './repository';
 import { type OdometerCheck, type SplitConfig, splitConfigVehicleIds } from './validation';
 
 interface OdometerReadingInput {
@@ -119,6 +126,16 @@ export async function ownerCurrencyAtCheck(
     (await repos().preferences.getByUserId(ownerId))?.currencyUnit ||
     DEFAULT_CURRENCY
   );
+}
+
+const ISO_CURRENCIES = new Set(SHARED_CURRENCIES.currencies);
+
+export function summaryInCurrency(
+  summary: ExpenseSummary,
+  currency: string
+): ExpenseSummary & { currency?: string } {
+  const data = expenseSummaryToApi(summary, minorUnitScale(currency));
+  return ISO_CURRENCIES.has(currency) ? { ...data, currency } : data;
 }
 
 export function targetUnitsResolver(vehicles: readonly Vehicle[]): TargetUnitsResolver {
