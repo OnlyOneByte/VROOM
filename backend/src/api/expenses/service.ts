@@ -109,18 +109,6 @@ export async function importAccount(
   return { ownCars, accountCurrency };
 }
 
-export async function ownerCurrencyAtCheck(
-  c: Context,
-  ownerId: string,
-  vehicleId?: string
-): Promise<string> {
-  return (
-    currencyAtCheck(c, ownerId, vehicleId) ||
-    (await repos().preferences.getByUserId(ownerId))?.currencyUnit ||
-    DEFAULT_CURRENCY
-  );
-}
-
 export function targetUnitsResolver(vehicles: readonly Vehicle[]): TargetUnitsResolver {
   return (vehicleName) => {
     const wanted = vehicleNameKey(vehicleName);
