@@ -30,6 +30,19 @@ function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSumm
 	};
 }
 
+function noExpenses(currency: string): ExpenseSummary {
+	return {
+		totalAmount: 0,
+		expenseCount: 0,
+		monthlyAverage: 0,
+		recentAmount: 0,
+		categoryBreakdown: [],
+		monthlyTrend: [],
+		costBuckets: { ownershipTotal: 0, runningTotal: 0, previous: null, byVehicle: [] },
+		currency
+	};
+}
+
 const STAMP = '2024-01-01T12:00:00.000Z';
 
 function sharedCar(id: string, ownerCurrency: string): Vehicle {
@@ -72,7 +85,7 @@ describe('shared car summaries', () => {
 		const second = await sharedSummaries('7d', listed);
 		const after = periodSpendIn({ summaries: [own], shared: second }, 'USD');
 
-		expect(first).toEqual([{ currency: 'USD', summary: fuel('van', 40, 'USD') }]);
+		expect(first).toEqual([{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 40, 'USD') }]);
 		expect(before.total).toBe(140);
 		expect(before.keptApart).toEqual([]);
 		expect(second[0]?.currency).toBe('EUR');
@@ -136,12 +149,23 @@ describe('shared car summaries', () => {
 		expect(spend.currencyByVehicle.get('own')).toBe('USD');
 	});
 
+	test("a shared car whose summary succeeds with no expense rows is still tagged with that summary's currency", async () => {
+		answer({ van: noExpenses('EUR') });
+		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD')]);
+		const spend = periodSpendIn({ summaries: [fuel('own', 100, 'USD')], shared: rows }, 'USD');
+
+		expect(spend.currencyByVehicle.get('van')).toBe('EUR');
+		expect(spend.byVehicle.has('van')).toBe(false);
+		expect(spend.total).toBe(100);
+		expect(spend.keptApart).toEqual([]);
+	});
+
 	test('a car whose summary fails is left out', async () => {
 		getExpenseSummary.mockImplementation(({ vehicleId }: { vehicleId: string }) =>
 			vehicleId === 'van' ? Promise.reject(new Error('offline')) : Promise.resolve(fuel('kei', 5))
 		);
 		const rows = await sharedSummaries('30d', [sharedCar('van', 'USD'), sharedCar('kei', 'JPY')]);
 
-		expect(rows).toEqual([{ currency: 'JPY', summary: fuel('kei', 5) }]);
+		expect(rows).toEqual([{ vehicleId: 'kei', currency: 'JPY', summary: fuel('kei', 5) }]);
 	});
 });

@@ -72,6 +72,7 @@ export function periodStartSeconds(period: TimePeriod, now: number): number {
 }
 
 export interface SharedSummary {
+	vehicleId: string;
 	currency: string | undefined;
 	summary: ExpenseSummary;
 }
@@ -132,12 +133,13 @@ export interface PeriodSpendInCurrency extends PeriodSpend {
 	currencyByVehicle: Map<string, string>;
 }
 
-function currencyByVehicle(rows: SharedSummary[]): Map<string, string> {
+function currencyByVehicle(owned: ExpenseSummary[], shared: SharedSummary[]): Map<string, string> {
 	const tags = new Map<string, string>();
-	for (const { currency, summary } of rows) {
+	for (const { currency, costBuckets } of owned) {
 		if (!currency) continue;
-		for (const row of summary.costBuckets?.byVehicle ?? []) tags.set(row.vehicleId, currency);
+		for (const row of costBuckets?.byVehicle ?? []) tags.set(row.vehicleId, currency);
 	}
+	for (const { vehicleId, currency } of shared) if (currency) tags.set(vehicleId, currency);
 	return tags;
 }
 
@@ -148,7 +150,6 @@ export function periodSpendIn(
 	const currency = data.summaries.find(summary => summary.currency)?.currency ?? viewerCurrency;
 	const inCurrency = (row: SharedSummary) => (row.currency ?? currency) === currency;
 	const apart = data.shared.filter(row => !inCurrency(row));
-	const owned = data.summaries.map(summary => ({ currency: summary.currency, summary }));
 	return {
 		...combinePeriodSpend(
 			[...data.summaries, ...data.shared.filter(inCurrency).map(row => row.summary)],
@@ -156,6 +157,6 @@ export function periodSpendIn(
 		),
 		currency,
 		keptApart: keptApartByCurrency(apart),
-		currencyByVehicle: currencyByVehicle([...owned, ...data.shared])
+		currencyByVehicle: currencyByVehicle(data.summaries, data.shared)
 	};
 }

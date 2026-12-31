@@ -152,7 +152,7 @@ describe('DashboardHero', () => {
 		const spend = periodSpendIn(
 			{
 				summaries: [fuelSummary('own', 100)],
-				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+				shared: [{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }]
 			},
 			'USD'
 		);
@@ -173,8 +173,8 @@ describe('DashboardHero', () => {
 			{
 				summaries: [fuelSummary('own', 100)],
 				shared: [
-					{ currency: 'USD', summary: fuelSummary('van', 7) },
-					{ currency: 'JPY', summary: fuelSummary('kei', 5000) }
+					{ vehicleId: 'van', currency: 'USD', summary: fuelSummary('van', 7) },
+					{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }
 				]
 			},
 			'USD'
@@ -190,7 +190,7 @@ describe('DashboardHero', () => {
 		const spend = periodSpendIn(
 			{
 				summaries: [{ ...fuelSummary('own', 100), currency: 'EUR' }],
-				shared: [{ currency: 'USD', summary: fuelSummary('van', 40) }]
+				shared: [{ vehicleId: 'van', currency: 'USD', summary: fuelSummary('van', 40) }]
 			},
 			'USD'
 		);
@@ -215,7 +215,7 @@ describe('DashboardHero', () => {
 		const spend = periodSpendIn(
 			{
 				summaries: [fuelSummary('own', 100)],
-				shared: [{ currency: 'JPY', summary: fuelSummary('kei', 5000) }]
+				shared: [{ vehicleId: 'kei', currency: 'JPY', summary: fuelSummary('kei', 5000) }]
 			},
 			'USD'
 		);
@@ -235,7 +235,8 @@ describe('DashboardHero', () => {
 						detail: 'Shared by Aki',
 						spend: spend.byVehicle.get('kei') ?? 0,
 						runningPerDistance: 12,
-						currency: 'JPY'
+						currency: 'JPY',
+						runningCurrency: 'JPY'
 					}
 				],
 				periodLabel: '30 days',

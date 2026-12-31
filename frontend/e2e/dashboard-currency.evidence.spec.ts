@@ -104,13 +104,31 @@ const TRANSIT_MOVES_TO_EUROS: SharedSummaryFor = period =>
 
 const TRANSIT_ALREADY_IN_EUROS: SharedSummaryFor = () => summary(SHARED_TRANSIT.id, 90, 'EUR');
 
-async function seed(page: Page, shared: Vehicle, sharedSummaryFor: SharedSummaryFor) {
+const TRANSIT_IN_DOLLARS: SharedSummaryFor = () => summary(SHARED_TRANSIT.id, 40, 'USD');
+
+const TRANSIT_IN_EUROS_WITHOUT_EXPENSES: SharedSummaryFor = () => ({
+	...summary(SHARED_TRANSIT.id, 0, 'EUR'),
+	expenseCount: 0,
+	categoryBreakdown: [],
+	costBuckets: { ownershipTotal: 0, runningTotal: 0, previous: null, byVehicle: [] }
+});
+
+const OWNED_IN_DOLLARS = summary(OWN_CAMRY.id, 100);
+
+const OWNED_IN_EUROS = summary(OWN_CAMRY.id, 100, 'EUR');
+
+async function seed(
+	page: Page,
+	shared: Vehicle,
+	sharedSummaryFor: SharedSummaryFor,
+	owned: ReturnType<typeof summary> = OWNED_IN_DOLLARS
+) {
 	await page.clock.setFixedTime(LAST_COVERED_DAY);
 	await mockApi(page, { vehicles: [OWN_CAMRY, shared] });
 	await page.route('**/api/v1/expenses/summary**', route => {
 		const params = new URL(route.request().url()).searchParams;
 		if (params.get('vehicleId') !== shared.id) {
-			return fulfillData(route, summary(OWN_CAMRY.id, 100));
+			return fulfillData(route, owned);
 		}
 		return fulfillData(route, sharedSummaryFor(params.get('period') ?? '30d'));
 	});
@@ -245,6 +263,62 @@ for (const theme of ['light', 'dark'] as const) {
 					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 				);
 				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("when the owned summary's currency differs from the cached setting, the hero total and its split read in the summary's", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS, OWNED_IN_EUROS);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('€100.00', { exact: true })).toBeVisible();
+				await expect(hero).not.toContainText('$140.00');
+				await expect(hero).not.toContainText('€140.00');
+				const buckets = hero.getByRole('list').filter({ hasText: 'Fuel & charging' });
+				await expect(buckets.getByRole('listitem')).toHaveText([
+					/Ownership\s*€0/,
+					/Fuel & charging\s*€100/,
+					/Upkeep\s*€0/
+				]);
+				await expect(page.getByTestId('dashboard-kept-apart')).toHaveText(
+					'$40.00 on cars shared with you, kept in USD so not in this total'
+				);
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('$40.00');
+				await capture(page, testInfo, `dashboard-hero-eur-owned-summary-usd-setting-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test("a shared car with no expenses in the period still reads in its summary's currency", async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_EUROS_WITHOUT_EXPENSES);
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				await expect(
+					page.getByTestId('dashboard-hero').getByText('$100.00', { exact: true })
+				).toBeVisible();
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit).toContainText('€0.00');
+				await expect(transit).not.toContainText('$0.00');
+				await capture(page, testInfo, `dashboard-empty-eur-summary-row-${label}`);
 			});
 
 			test('the Vehicles list formats each car in its own currency', async ({ page }, testInfo) => {

@@ -79,10 +79,10 @@ describe('dashboard data', () => {
 			{
 				summaries: [fuel('own', 100)],
 				shared: [
-					{ currency: 'JPY', summary: fuel('kei', 5000) },
-					{ currency: 'JPY', summary: fuel('truck', 2000) },
-					{ currency: 'USD', summary: fuel('van', 7) },
-					{ currency: undefined, summary: fuel('old', 3) }
+					{ vehicleId: 'kei', currency: 'JPY', summary: fuel('kei', 5000) },
+					{ vehicleId: 'truck', currency: 'JPY', summary: fuel('truck', 2000) },
+					{ vehicleId: 'van', currency: 'USD', summary: fuel('van', 7) },
+					{ vehicleId: 'old', currency: undefined, summary: fuel('old', 3) }
 				]
 			},
 			'USD'

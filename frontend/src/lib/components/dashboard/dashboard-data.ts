@@ -27,6 +27,7 @@ export interface VehicleRow {
 	spend: number;
 	runningPerDistance: number | null;
 	currency?: string;
+	runningCurrency?: string;
 }
 
 export function percentChange(current: number, previous: number | null): number | null {

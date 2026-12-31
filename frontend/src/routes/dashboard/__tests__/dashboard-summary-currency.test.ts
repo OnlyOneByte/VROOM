@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
 import type { VehicleRow } from '#lib/components/dashboard/dashboard-data.ts';
+import type { AnalyticsQueryResponse } from '#lib/types/analytics.ts';
 
 vi.mock('$app/navigation', () => ({ goto: () => Promise.resolve(), snapshot: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -52,6 +53,7 @@ const VAN = {
 } satisfies Vehicle;
 
 const getExpenseSummary = vi.fn();
+const analyticsQuery = vi.fn();
 
 vi.mock('#lib/services/vehicle-api.ts', () => ({
 	vehicleApi: { getVehicles: () => Promise.resolve([OWN, VAN]) }
@@ -74,7 +76,7 @@ vi.mock('#lib/services/insurance-api.ts', () => ({
 	insuranceApi: { getAllPolicies: () => Promise.resolve([]) }
 }));
 vi.mock('#lib/services/analytics-api.ts', () => ({
-	analyticsApi: { query: () => Promise.resolve(null) }
+	analyticsApi: { query: (...args: unknown[]) => analyticsQuery(...args) }
 }));
 
 import Page from '../+page.svelte';
@@ -97,6 +99,40 @@ function fuel(vehicleId: string, amount: number, currency?: string): ExpenseSumm
 	};
 }
 
+function noExpenses(currency: string): ExpenseSummary {
+	return {
+		totalAmount: 0,
+		expenseCount: 0,
+		monthlyAverage: 0,
+		recentAmount: 0,
+		categoryBreakdown: [],
+		monthlyTrend: [],
+		costBuckets: { ownershipTotal: 0, runningTotal: 0, previous: null, byVehicle: [] },
+		currency
+	};
+}
+
+function costPerDistance(vehicleId: string, value: number): AnalyticsQueryResponse {
+	return {
+		metric: 'costPerDistance',
+		unit: 'USD/miles',
+		interval: 'none',
+		groupBy: 'vehicle',
+		compare: null,
+		range: { start: 1, end: 2 },
+		buckets: ['all'],
+		bucketShares: [1],
+		series: [{ key: vehicleId, label: 'Transit', values: [value] }],
+		totals: { value: null, perBucket: null, perDistance: value, distance: 360 }
+	};
+}
+
+function answerCostPerDistance(response: AnalyticsQueryResponse) {
+	analyticsQuery.mockImplementation(({ metric }: { metric: string }) =>
+		Promise.resolve(metric === 'costPerDistance' ? response : null)
+	);
+}
+
 type Answer = (period: TimePeriod) => ExpenseSummary;
 
 function answer(owned: Answer, van: Answer) {
@@ -112,6 +148,8 @@ beforeEach(() => {
 	heroProps = {};
 	rowCards = [];
 	getExpenseSummary.mockReset();
+	analyticsQuery.mockReset();
+	analyticsQuery.mockResolvedValue(null);
 	history.replaceState(null, '', '/dashboard');
 });
 
@@ -128,6 +166,31 @@ describe('dashboard spending by summary currency', () => {
 		expect(rowOf(OWN.id)?.currency).toBe('USD');
 		expect(heroProps['total']).toBe(100);
 		expect(heroProps['keptApart']).toEqual([{ currency: 'EUR', amount: 90 }]);
+	});
+
+	test("a shared car whose summary succeeds with no expense rows still reads in that summary's currency", async () => {
+		answer(
+			() => fuel(OWN.id, 100, 'USD'),
+			() => noExpenses('EUR')
+		);
+		render(Page);
+
+		await waitFor(() => expect(rowOf(VAN.id)?.currency).toBe('EUR'));
+		expect(rowOf(VAN.id)?.spend).toBe(0);
+		expect(heroProps['total']).toBe(100);
+	});
+
+	test("the summary's currency relabels a row's spend but not its running cost per distance", async () => {
+		answerCostPerDistance(costPerDistance(VAN.id, 0.25));
+		answer(
+			() => fuel(OWN.id, 100, 'USD'),
+			() => fuel(VAN.id, 90, 'EUR')
+		);
+		render(Page);
+
+		await waitFor(() => expect(rowOf(VAN.id)?.runningPerDistance).toBe(0.25));
+		expect(rowOf(VAN.id)?.currency).toBe('EUR');
+		expect(rowOf(VAN.id)?.runningCurrency).toBe('USD');
 	});
 
 	test('after a period change whose owned summary comes back in another currency, the hero totals in that currency and keeps the shared car apart', async () => {

@@ -185,7 +185,8 @@
 				detail: notes.join(' · '),
 				spend: spend.byVehicle.get(v.id) ?? 0,
 				runningPerDistance: perVehicle.get(v.id) ?? null,
-				currency: spend.currencyByVehicle.get(v.id) ?? v.ownerCurrency
+				currency: spend.currencyByVehicle.get(v.id) ?? v.ownerCurrency,
+				runningCurrency: v.ownerCurrency
 			};
 		});
 	});
