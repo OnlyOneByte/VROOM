@@ -166,9 +166,12 @@ interface PgIndex {
   is_partial: boolean;
 }
 
+const EXPRESSION_KEY = '<expression>';
+
 const PG_INDEXES = `SELECT ix.relname AS index_name,
-  ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
-    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+  ARRAY(SELECT COALESCE(a.attname::text, '${EXPRESSION_KEY}')
+    FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+    LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
     ORDER BY k.ord) AS index_columns,
   i.indisunique AS is_unique, i.indpred IS NOT NULL AS is_partial
   FROM pg_index i
@@ -213,6 +216,16 @@ describe('Postgres migration 0043: plain index on vehicle_transfers.vehicle_id',
     expect((await indexes()).find((index) => index.index_name === NEW_INDEX)).toEqual({
       index_name: NEW_INDEX,
       index_columns: ['vehicle_id'],
+      is_unique: false,
+      is_partial: false,
+    });
+  });
+
+  test('reports an expression key in its position, so a leading expression is not hidden', async () => {
+    await db.exec(`CREATE INDEX probe_expression_idx ON ${TABLE} ((length(status)), vehicle_id)`);
+    expect((await indexes()).find((index) => index.index_name === 'probe_expression_idx')).toEqual({
+      index_name: 'probe_expression_idx',
+      index_columns: [EXPRESSION_KEY, 'vehicle_id'],
       is_unique: false,
       is_partial: false,
     });
