@@ -698,7 +698,10 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
   docker compose exec postgres pg_dump -U vroom -Fc vroom > ./backups/vroom-$(date +%Y%m%d).dump
   ```
 
-  Keep `PROVIDER_ENCRYPTION_KEY` with the backup, as on SQLite.
+  Back up `PROVIDER_ENCRYPTION_KEY` too, but keep that copy apart from all the database backups
+  (dumps, snapshots and point-in-time recovery alike), as on SQLite, so a leaked backup doesn't
+  also expose the stored provider credentials. The key encrypts only those credentials: the rest
+  of a dump is readable as it stands, so guard the backups themselves as you would the database.
 
 #### Moving from SQLite
 
@@ -918,8 +921,8 @@ list already names `default`, the list wins and `PROVIDER_ENCRYPTION_KEY` is ign
    non-zero and lists the ids of any row no configured key can read; those rows are left
    unchanged.
 4. Once it reports no unreadable rows, remove the old key from both variables
-   (`PROVIDER_ENCRYPTION_KEYS` and `PROVIDER_ENCRYPTION_KEY`) and restart. Back up the new key
-   with the database.
+   (`PROVIDER_ENCRYPTION_KEYS` and `PROVIDER_ENCRYPTION_KEY`) and restart. Back up the new key,
+   apart from the database backups.
 
 Secrets stored before key ids existed are read only with the key whose id is `default`, so
 the old key must keep that id in the list (`default=<old key>`), not a new one like `k1`.
