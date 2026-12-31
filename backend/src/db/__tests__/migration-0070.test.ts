@@ -29,7 +29,7 @@ const NEW_INDEXES = [
 ];
 
 const TABLES = [...new Set(LOOKUP_COLUMNS.map(([table]) => table))];
-const DRIVER_CHILDREN = ['expenses', 'odometer_entries', 'trips', 'trip_drafts'];
+const DRIVER_CHILDREN = LOOKUP_COLUMNS.slice(0, 4);
 
 const SEED = [
   "INSERT INTO users (id, email, display_name) VALUES ('u1', 'owner@example.com', 'Owner')",
@@ -92,8 +92,16 @@ function driverDeletePlan(db: Database): string[] {
   return plan.map((step) => step.detail);
 }
 
+const scansOf = (table: string, plan: string[]) =>
+  plan.filter((detail) => detail === `SCAN ${table}` || detail.startsWith(`SCAN ${table} `));
+
 const scansOfDriverChildren = (plan: string[]) =>
-  plan.filter((detail) => DRIVER_CHILDREN.some((table) => detail === `SCAN ${table}`));
+  DRIVER_CHILDREN.flatMap(([table]) => scansOf(table, plan));
+
+const searchesByDriver = (table: string, column: string, plan: string[]) =>
+  plan.filter(
+    (detail) => detail.startsWith(`SEARCH ${table} USING `) && detail.endsWith(` (${column}=?)`)
+  );
 
 describe('Migration 0070: indexes on driver and check-in lookup columns', () => {
   let db: Database;
@@ -146,9 +154,13 @@ describe('Migration 0070: indexes on driver and check-in lookup columns', () => 
 
   test('deleting a driver no longer scans expenses, odometer entries, trips or trip drafts', () => {
     expect(scansOfDriverChildren(planBefore).sort()).toEqual(
-      DRIVER_CHILDREN.map((table) => `SCAN ${table}`).sort()
+      DRIVER_CHILDREN.map(([table]) => `SCAN ${table}`).sort()
     );
-    expect(scansOfDriverChildren(driverDeletePlan(db))).toEqual([]);
+    const planAfter = driverDeletePlan(db);
+    expect(scansOfDriverChildren(planAfter)).toEqual([]);
+    for (const [table, column] of DRIVER_CHILDREN) {
+      expect(searchesByDriver(table, column, planAfter), table).toHaveLength(1);
+    }
   });
 
   test('applying it again is a no-op', () => {
