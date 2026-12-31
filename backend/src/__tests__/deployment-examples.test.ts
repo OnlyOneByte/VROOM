@@ -31,6 +31,8 @@ const OAUTH_APP_SETTINGS = ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'LINK_
 const VROOM_IMAGE_TAG = /image: ghcr\.io\/onlyonebyte\/vroom\/(?:backend|frontend):(\S+)/g;
 const MOVING_TAG_RULE = /type=(?:raw,value=latest|semver,pattern=\{\{major\}\}\.\{\{minor\}\}),/;
 const CALLBACK_URL = /https?:\/\/[^\s`'"<>)|]*\/auth\/callback\/[^\s`'"<>),|]*/g;
+const KEY_KEPT_WITH_DATA =
+  /\b(?:back(?:\s+\S+){0,3}\s+up|keep|store)\b[^.;:—]*\bwith the (?:database|backup|dump)/gi;
 
 function repoFile(relative: string): string {
   return readFileSync(join(REPO_ROOT, relative), 'utf8');
@@ -38,6 +40,14 @@ function repoFile(relative: string): string {
 
 function matches(text: string, pattern: RegExp): string[] {
   return [...text.matchAll(pattern)].map((match) => match[1]);
+}
+
+function proseOf(relative: string): string {
+  return repoFile(relative)
+    .split('\n')
+    .map((line) => line.replace(/^\s*#+/, '').trim())
+    .join(' ')
+    .replace(/\s+/g, ' ');
 }
 
 function backendEnvKeys(stack: string): string[] {
@@ -164,6 +174,18 @@ describe('documented deployment examples match the backend', () => {
           'example reads as a live requirement — delete it here and from the docs.'
       ).toEqual([]);
     }
+  });
+
+  test('no deployment doc tells operators to keep the encryption key with the data', () => {
+    expect('Back up the new key with the database'.match(KEY_KEPT_WITH_DATA)).not.toBeNull();
+    const advice = [...STACKS, ENV_EXAMPLE, DEPLOYMENT_GUIDE].flatMap((source) =>
+      [...proseOf(source).matchAll(KEY_KEPT_WITH_DATA)].map((match) => `${source}: ${match[0]}`)
+    );
+    expect(
+      advice,
+      'PROVIDER_ENCRYPTION_KEY decrypts every stored provider credential: a copy kept with the ' +
+        'database backups lets anyone holding a leaked backup read them. Say to keep it apart.'
+    ).toEqual([]);
   });
 
   test('the compose file and the example env file describe the same variables', () => {
