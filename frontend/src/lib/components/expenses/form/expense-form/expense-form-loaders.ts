@@ -161,23 +161,33 @@ function reportExpenseLoadFailure(
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
 
-export async function loadExpense(state: ExpenseFormState): Promise<void> {
+export type ExpenseRead = Promise<{ expense: Expense } | { error: unknown }>;
+
+export function readExpense(state: ExpenseFormState): ExpenseRead {
 	const { expenseId } = state.ctx;
+	const requestedFor = seenAccount();
+	return expenseApi.getExpense(expenseId!).then(
+		fetched => {
+			rememberSeenExpenses([fetched], requestedFor);
+			return { expense: fetched };
+		},
+		(error: unknown) => {
+			const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
+			return seen ? { expense: seen } : { error };
+		}
+	);
+}
+
+export async function loadExpense(
+	state: ExpenseFormState,
+	read: ExpenseRead = readExpense(state)
+): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
-	const requestedFor = seenAccount();
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!).then(
-			fetched => {
-				rememberSeenExpenses([fetched], requestedFor);
-				return fetched;
-			},
-			(error: unknown) => {
-				const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
-				if (!seen) throw error;
-				return seen;
-			}
-		);
+		const result = await read;
+		if ('error' in result) throw result.error;
+		const loaded = result.expense;
 		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');
