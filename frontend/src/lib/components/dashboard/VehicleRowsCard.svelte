@@ -11,6 +11,7 @@
 
 	interface Props {
 		rows: VehicleRow[];
+		pendingSpend?: string[];
 		periodLabel: string;
 		distanceLabel: string;
 		explainNoPerDistance?: boolean;
@@ -19,6 +20,7 @@
 
 	let {
 		rows,
+		pendingSpend = [],
 		periodLabel,
 		distanceLabel,
 		explainNoPerDistance = false,
@@ -75,9 +77,16 @@
 						<p class="truncate text-sm text-muted-foreground">{row.detail}</p>
 					</div>
 					<div class="shrink-0 text-right">
-						<p class="font-semibold tabular-nums text-foreground">
-							{formatCurrency(row.spend, row.currency)}
-						</p>
+						{#if pendingSpend.includes(row.id)}
+							<div class="flex h-6 items-center justify-end" data-testid="vehicle-spend-pending">
+								<Skeleton class="h-5 w-16" aria-hidden="true" />
+								<span class="sr-only">{m.dash_spend_loading()}</span>
+							</div>
+						{:else}
+							<p class="font-semibold tabular-nums text-foreground">
+								{formatCurrency(row.spend, row.currency)}
+							</p>
+						{/if}
 						<p class="text-xs font-semibold tabular-nums text-muted-foreground">
 							{#if row.runningPerDistance === null}
 								<span aria-hidden="true">—</span>

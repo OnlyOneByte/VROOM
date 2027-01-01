@@ -353,7 +353,7 @@ jobs:
             echo "frontend=true" >> "$GITHUB_OUTPUT"
           fi
           # The images are otherwise built only on main, so a broken Dockerfile would surface there.
-          if echo "$files" | grep -qE '^((backend|frontend)/(Dockerfile|\.dockerignore|package(-lock)?\.json|bun\.lock|\.npmrc)|\.github/workflows/ci-cd\.yml)$'; then
+          if echo "$files" | grep -qE '^((backend|frontend)/(Dockerfile|\.dockerignore|package(-lock)?\.json|bun\.lock|\.npmrc)|backend/scripts/runtime-modules\.ts|\.github/workflows/ci-cd\.yml)$'; then
             echo "images=true" >> "$GITHUB_OUTPUT"
           else
             echo "images=false" >> "$GITHUB_OUTPUT"
@@ -748,10 +748,20 @@ jobs:
         with:
           bun-version-file: .github/.bun-version
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('backend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: |
@@ -777,9 +787,23 @@ jobs:
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS -o /dev/null http://127.0.0.1:3001/api/v1/auth/me -b "auth_session=$VITALS_SESSION"
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS -o /dev/null http://127.0.0.1:4173/auth
 
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+
       - name: Install Playwright browsers
         working-directory: ./frontend
-        run: npx playwright install --with-deps chromium
+        env:
+          CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = true ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
 
       - name: Measure the six key routes
         working-directory: ./frontend
@@ -836,10 +860,20 @@ jobs:
         with:
           bun-version-file: .github/.bun-version
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('backend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: |
@@ -859,9 +893,23 @@ jobs:
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3001/api/v1/auth/demo | jq -e '.data.available == true'
           curl --retry 30 --retry-delay 1 --retry-all-errors -fsS -o /dev/null http://127.0.0.1:4173/
 
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+
       - name: Install Playwright browsers
         working-directory: ./frontend
-        run: npx playwright install --with-deps chromium
+        env:
+          CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = true ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
 
       - name: Scan the core pages
         working-directory: ./frontend
@@ -970,6 +1018,32 @@ jobs:
           tags: vroom-${{ matrix.image }}:check
           cache-from: type=gha,scope=${{ matrix.image }}-amd64
 
+      - name: Check out the base commit
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: Build the base commit's image
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./base/backend
+          file: ./base/backend/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: vroom-backend:base
+          cache-from: type=gha,scope=backend-amd64
+
+      - name: Compare the image size with the base commit
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        run: |
+          base=$(docker image inspect -f '{{.Size}}' vroom-backend:base)
+          head=$(docker image inspect -f '{{.Size}}' vroom-backend:check)
+          echo "Backend image size (linux/amd64): base $base bytes, this change $head bytes, difference $((head - base)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Check runtime image permissions
         env:
           REF: vroom-${{ matrix.image }}:check
@@ -1036,6 +1110,23 @@ jobs:
             echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
             exit 1
           fi
+          ocr_probe='
+            const { dirname, join } = require("node:path");
+            const { createWorker } = require("tesseract.js");
+            const worker = await createWorker("eng", 1, {
+              workerPath: require.resolve("tesseract.js/src/worker-script/node/index.js"),
+              langPath: join(dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int"),
+              gzip: true,
+              cacheMethod: "none",
+            });
+            await worker.terminate();
+          '
+          if ! docker exec backend-check timeout 60 bun --no-install -e "$ocr_probe"; then
+            docker logs backend-check
+            echo "::error::The backend image cannot start a tesseract eng worker from the node_modules it ships"
+            exit 1
+          fi
+          echo "Backend image size: $(docker image inspect -f "{{.Size}}" "$REF") bytes"
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
@@ -1071,6 +1162,30 @@ jobs:
           image-ref: vroom-${{ matrix.image }}:check
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+
+      - name: List fixable high and critical findings in the bundled backend dependencies
+        if: matrix.image == 'backend'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ./backend
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          list-all-pkgs: true
+          format: json
+          output: backend-dependencies.json
+          exit-code: '0'
+          skip-setup-trivy: true
+
+      - name: Check the dependency scan read the backend lockfile
+        if: matrix.image == 'backend'
+        run: |
+          if ! jq -e '[.Results[]? | select(.Target | endswith("bun.lock")) | .Packages[]?] | length > 0' backend-dependencies.json > /dev/null; then
+            echo "::error::Trivy inventoried no packages from backend/bun.lock, so nothing scans the dependencies dist/ bundles"
+            exit 1
+          fi
+          jq -r '.Results[]? | select(.Target | endswith("bun.lock")) | .Vulnerabilities[]? | "\(.Severity) \(.PkgName) \(.InstalledVersion): \(.VulnerabilityID), fixed in \(.FixedVersion)"' backend-dependencies.json
 
   build-images:
     name: Build ${{ matrix.image }} image (${{ matrix.platform }})
@@ -1195,6 +1310,23 @@ jobs:
             echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
             exit 1
           fi
+          ocr_probe='
+            const { dirname, join } = require("node:path");
+            const { createWorker } = require("tesseract.js");
+            const worker = await createWorker("eng", 1, {
+              workerPath: require.resolve("tesseract.js/src/worker-script/node/index.js"),
+              langPath: join(dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int"),
+              gzip: true,
+              cacheMethod: "none",
+            });
+            await worker.terminate();
+          '
+          if ! docker exec backend-check timeout 60 bun --no-install -e "$ocr_probe"; then
+            docker logs backend-check
+            echo "::error::The backend image cannot start a tesseract eng worker from the node_modules it ships"
+            exit 1
+          fi
+          echo "Backend image size: $(docker image inspect -f "{{.Size}}" "$REF") bytes"
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
@@ -1231,6 +1363,50 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           skip-setup-trivy: true
+
+      - name: Scan the bundled backend dependencies
+        if: matrix.image == 'backend'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: backend
+          format: sarif
+          output: trivy-lockfile.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          skip-setup-trivy: true
+
+      - name: Upload the dependency scan to code scanning
+        if: matrix.image == 'backend'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-lockfile.sarif
+          category: lockfile-backend-${{ matrix.arch }}
+
+      - name: Fail on fixable critical issues in the bundled backend dependencies
+        if: matrix.image == 'backend'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ./backend
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          list-all-pkgs: true
+          format: json
+          output: backend-dependencies.json
+          exit-code: '1'
+          skip-setup-trivy: true
+
+      - name: Check the dependency scan read the backend lockfile
+        if: matrix.image == 'backend'
+        run: |
+          if ! jq -e '[.Results[]? | select(.Target | endswith("bun.lock")) | .Packages[]?] | length > 0' backend-dependencies.json > /dev/null; then
+            echo "::error::Trivy inventoried no packages from backend/bun.lock, so nothing scans the dependencies dist/ bundles"
+            exit 1
+          fi
+          jq -r '.Results[]? | select(.Target | endswith("bun.lock")) | .Vulnerabilities[]? | "\(.Severity) \(.PkgName) \(.InstalledVersion): \(.VulnerabilityID), fixed in \(.FixedVersion)"' backend-dependencies.json
 
       - name: Record the digest
         env:
