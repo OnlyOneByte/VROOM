@@ -183,16 +183,17 @@
 
 	onMount(loadData);
 
-	async function loadData() {
+	async function loadData(): Promise<void> {
 		isLoading = true;
 		loadError = null;
+		const requestedId = policyId;
+		const policyRequest = Promise.allSettled([
+			requestedId ? insuranceApi.getPolicy(requestedId) : null
+		]);
 		try {
-			const [vehicleResult, policyResult] = await Promise.allSettled([
-				vehicleApi.getVehicles(),
-				isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null
-			]);
-			if (vehicleResult.status === 'rejected') throw vehicleResult.reason;
-			vehicles = vehicleResult.value;
+			vehicles = await vehicleApi.getVehicles();
+			const [policyResult] = await policyRequest;
+			if (policyId !== requestedId) return await loadData();
 			if (policyResult.status === 'rejected') throw policyResult.reason;
 			if (policyResult.value) {
 				applyPolicy(policyResult.value);
