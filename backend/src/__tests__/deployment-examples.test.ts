@@ -1209,8 +1209,8 @@ function stackBackendHealthcheck(stack: string): unknown {
   return (Bun.YAML.parse(repoFile(stack)) as Stack).services.backend?.healthcheck?.test;
 }
 
-function workflowSteps(job: string): WorkflowStep[] {
-  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as Workflow;
+function workflowSteps(job: string, file = '.github/workflows/ci-cd.yml'): WorkflowStep[] {
+  const workflow = Bun.YAML.parse(repoFile(file)) as Workflow;
   return workflow.jobs[job]?.steps ?? [];
 }
 
@@ -1678,7 +1678,7 @@ describe('the backend image ships only the modules its bundle loads', () => {
 
 describe('CI keeps the backend image honest now that dist/ inlines its dependencies', () => {
   const dependencyScan = (job: string) =>
-    workflowSteps(job).find((step) => step.with?.['scan-type'] === 'fs');
+    workflowSteps(job).find((step) => step.with?.output === 'backend-dependencies.json');
   const lockfileCheck = (job: string) =>
     workflowSteps(job).find((step) => step.name === LOCKFILE_CHECK_STEP);
 
@@ -1711,6 +1711,51 @@ describe('CI keeps the backend image honest now that dist/ inlines its dependenc
     expect(names.indexOf(LOCKFILE_CHECK_STEP)).toBeGreaterThan(
       names.indexOf('Build and push by digest')
     );
+  });
+
+  test('the release run publishes fixable high and critical lockfile findings before the gate', () => {
+    const steps = workflowSteps('build-images');
+    const imageScan = steps.find((step) => step.name === 'Scan the image');
+    const sarifScan = steps.find((step) => step.with?.output === 'trivy-lockfile.sarif');
+    expect(sarifScan?.if).toBe("matrix.image == 'backend'");
+    expect(sarifScan?.uses).toBe(imageScan?.uses ?? '');
+    expect(sarifScan?.with).toEqual({
+      'scan-type': 'fs',
+      'scan-ref': 'backend',
+      format: 'sarif',
+      output: 'trivy-lockfile.sarif',
+      severity: 'HIGH,CRITICAL',
+      'limit-severities-for-sarif': true,
+      'ignore-unfixed': true,
+      'skip-setup-trivy': true,
+    });
+    const upload = steps.find((step) => step.with?.sarif_file === 'trivy-lockfile.sarif');
+    expect(upload?.if).toBe("matrix.image == 'backend'");
+    expect(upload?.uses).toBe('github/codeql-action/upload-sarif@v4');
+    expect(upload?.with?.category).toBe(`lockfile-backend-\${{ matrix.arch }}`);
+    const sarifAt = steps.indexOf(sarifScan as WorkflowStep);
+    const uploadAt = steps.indexOf(upload as WorkflowStep);
+    expect(sarifAt).toBeGreaterThan(-1);
+    expect(uploadAt).toBe(sarifAt + 1);
+    const gateAt = steps.findIndex((step) => step.with?.output === 'backend-dependencies.json');
+    expect(gateAt).toBe(uploadAt + 1);
+  });
+
+  test('the weekly refresh lists fixable high and critical lockfile findings after the image ones', () => {
+    const steps = workflowSteps('refresh', '.github/workflows/image-refresh.yml');
+    const imageListing = steps.findIndex(
+      (step) => step.name === 'List fixable high and critical findings'
+    );
+    expect(imageListing).toBeGreaterThan(-1);
+    const lockfileListing = steps[imageListing + 1];
+    expect(lockfileListing?.uses).toBe(steps[imageListing]?.uses ?? '');
+    expect(lockfileListing?.with).toEqual({
+      'scan-type': 'fs',
+      'scan-ref': 'backend',
+      severity: 'HIGH,CRITICAL',
+      'ignore-unfixed': true,
+      'skip-setup-trivy': true,
+    });
   });
 
   test('the pull request and release runs check the scan read the lockfile the same way', () => {
@@ -1880,3 +1925,55 @@ function setupBunSteps(
       .map((step) => ({ where: `${workflow} ${job}`, inputs: step.with }))
   );
 }
+
+describe('the CI jobs that boot the real backend cache their installs like their sibling jobs', () => {
+  const CACHED_JOBS = ['web-vitals', 'accessibility'];
+  const jobSteps = (job: string) => serviceWorkflow().jobs[job]?.steps ?? [];
+  const stepUsing = (steps: ServiceStep[], action: string) =>
+    steps.find((step) => step.uses?.startsWith(action));
+  const cacheOf = (steps: ServiceStep[], path: string) =>
+    steps.findIndex((step) => step.uses?.startsWith('actions/cache@') && step.with?.path === path);
+  const runIndex = (steps: ServiceStep[], command: RegExp) =>
+    steps.findIndex((step) => command.test(step.run ?? ''));
+  const PLAYWRIGHT_INSTALL = /npx playwright install/;
+
+  test.each(CACHED_JOBS)('%s restores npm from the setup-node cache', (job) => {
+    const reference = stepUsing(jobSteps('frontend-checks'), 'actions/setup-node@');
+    expect(reference?.with?.cache).toBe('npm');
+    const setup = stepUsing(jobSteps(job), 'actions/setup-node@');
+    expect(setup?.uses).toBe(reference?.uses);
+    expect(setup?.with).toEqual(reference?.with);
+  });
+
+  test.each(CACHED_JOBS)('%s restores the Bun install cache before bun install', (job) => {
+    const referenceSteps = jobSteps('backend-test');
+    const reference = referenceSteps[cacheOf(referenceSteps, '~/.bun/install/cache')];
+    expect(reference).toBeDefined();
+    const steps = jobSteps(job);
+    const cache = cacheOf(steps, '~/.bun/install/cache');
+    expect(cache, `${job} has no ~/.bun/install/cache step`).toBeGreaterThanOrEqual(0);
+    expect(steps[cache]?.uses).toBe(reference?.uses);
+    expect(steps[cache]?.with).toEqual(reference?.with);
+    expect(cache).toBeLessThan(runIndex(steps, /bun install/));
+  });
+
+  test.each(CACHED_JOBS)(
+    '%s restores Playwright browsers and installs only the system libraries on a hit',
+    (job) => {
+      const referenceSteps = jobSteps('frontend-e2e');
+      const reference = referenceSteps[cacheOf(referenceSteps, '~/.cache/ms-playwright')];
+      const referenceInstall = referenceSteps[runIndex(referenceSteps, PLAYWRIGHT_INSTALL)];
+      expect(reference?.id).toBe('playwright-cache');
+      const steps = jobSteps(job);
+      const cache = cacheOf(steps, '~/.cache/ms-playwright');
+      expect(cache, `${job} has no ~/.cache/ms-playwright step`).toBeGreaterThanOrEqual(0);
+      expect(steps[cache]?.id).toBe(reference?.id);
+      expect(steps[cache]?.uses).toBe(reference?.uses);
+      expect(steps[cache]?.with).toEqual(reference?.with);
+      const install = runIndex(steps, PLAYWRIGHT_INSTALL);
+      expect(cache).toBeLessThan(install);
+      expect(steps[install]?.env).toEqual(referenceInstall?.env);
+      expect(steps[install]?.run).toBe(referenceInstall?.run);
+    }
+  );
+});

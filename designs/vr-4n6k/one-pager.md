@@ -65,6 +65,10 @@ Round 4 adds to `ci-cd.yml`:
   findings from a Trivy `fs` scan of `backend/` (`bun.lock`), with the same severities as the
   image scans, before the digest is recorded. A follow-up step fails if Trivy inventoried no
   packages from `bun.lock`, so an unreadable lockfile can't pass silently.
+- **Dependency findings in code scanning.** Before that gate, `build-images` (backend only) runs
+  the same `fs` scan as fixable HIGH,CRITICAL SARIF and uploads it under the category
+  `lockfile-backend-<arch>`, so bundled dependencies keep their Security tab alerts. The weekly
+  `image-refresh.yml` also lists fixable HIGH,CRITICAL lockfile findings after its image listing.
 - **Size against the base.** On a pull request, `check-images` also builds the base commit's
   backend image for linux/amd64 and writes both sizes to the job summary.
 - The `images` change filter also matches `backend/scripts/runtime-modules.ts`.
