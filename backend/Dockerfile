@@ -8,18 +8,20 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun build src/index.ts src/scripts/rotate-provider-keys.ts src/scripts/recover-admin.ts --outdir ./dist --target bun --external tesseract.js --external @tesseract.js-data/eng
 
+RUN bun scripts/runtime-modules.ts /runtime && \
+    rm -f /runtime/node_modules/tesseract.js-core/*.wasm.js && \
+    rm -rf /runtime/node_modules/@tesseract.js-data/eng/4.0.0
+
 FROM oven/bun:1.5.0-alpine AS production
 
 WORKDIR /app
 
 RUN apk upgrade --no-cache && apk add --no-cache dumb-init
 
-COPY --chown=bun:bun package.json bun.lock* ./
-RUN bun install --production --frozen-lockfile && \
-    rm -f node_modules/tesseract.js-core/*.wasm.js && \
-    rm -rf node_modules/@tesseract.js-data/eng/4.0.0
+COPY --chown=bun:bun package.json ./
 
-# The bundles in dist/, the migrations and node_modules are the whole runtime; src/ needs devDependencies.
+# dist/ bundles every dependency except the tesseract.js closure, which loads its worker, core and model from node_modules.
+COPY --from=builder /runtime/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/drizzle ./drizzle
 COPY --from=builder /app/drizzle-pg ./drizzle-pg

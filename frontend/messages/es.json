@@ -266,6 +266,7 @@
 	"expf_insurance_failed": "No se pudo abrir este gasto de seguro",
 	"expf_check_connection": "Comprueba tu conexión e inténtalo de nuevo.",
 	"expf_vehicles_failed": "No se pudieron cargar tus vehículos",
+	"expf_settings_failed": "No se pudieron cargar tus ajustes",
 	"expf_no_vehicles_body": "Cada gasto pertenece a un vehículo. Añade uno y luego registra lo que gastas en él.",
 	"expf_read_only": "Puedes ver este gasto, pero no editarlo.",
 	"expf_queued_failed": "Este registro no se pudo sincronizar.",
