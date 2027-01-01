@@ -111,12 +111,17 @@ export function startAutoSync(): () => void {
 	return stop;
 }
 
+let statusRequests = 0;
+let appliedStatusRequest = 0;
+
 export async function fetchLastSyncTime(): Promise<void> {
 	const requestedFor = syncAccount();
+	const request = ++statusRequests;
 	try {
 		const result = await apiClient.get<AccountSyncStatus>('/sync/status');
 
-		if (result && requestedFor === syncAccount()) {
+		if (result && requestedFor === syncAccount() && request > appliedStatusRequest) {
+			appliedStatusRequest = request;
 			const syncDate = result.lastSyncDate ? new Date(result.lastSyncDate) : null;
 			const backupDate = result.lastBackupDate ? new Date(result.lastBackupDate) : null;
 			const changeDate = result.lastDataChangeDate ? new Date(result.lastDataChangeDate) : null;
