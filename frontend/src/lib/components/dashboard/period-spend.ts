@@ -11,19 +11,21 @@ import {
 
 export type { PeriodData, SharedSummary } from './period-data';
 
+export function sharedSummary(selected: TimePeriod, v: Vehicle): Promise<SharedSummary | null> {
+	return expenseApi
+		.getExpenseSummary({ vehicleId: v.id, period: selected })
+		.then(summary => ({
+			vehicleId: v.id,
+			currency: summary.currency ?? v.ownerCurrency,
+			summary
+		}))
+		.catch(() => null);
+}
+
 export function sharedSummaries(selected: TimePeriod, shared: Vehicle[]): Promise<SharedSummary[]> {
-	return Promise.all(
-		shared.map(v =>
-			expenseApi
-				.getExpenseSummary({ vehicleId: v.id, period: selected })
-				.then(summary => ({
-					vehicleId: v.id,
-					currency: summary.currency ?? v.ownerCurrency,
-					summary
-				}))
-				.catch(() => null)
-		)
-	).then(rows => rows.filter((row): row is SharedSummary => row !== null));
+	return Promise.all(shared.map(v => sharedSummary(selected, v))).then(rows =>
+		rows.filter((row): row is SharedSummary => row !== null)
+	);
 }
 
 export async function loadPeriodSpend(

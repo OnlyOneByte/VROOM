@@ -24,8 +24,9 @@
 	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
-		sharedSummaries,
-		type PeriodData
+		sharedSummary,
+		type PeriodData,
+		type SharedSummary
 	} from '#lib/components/dashboard/period-spend.ts';
 	import {
 		attentionItems,
@@ -100,11 +101,13 @@
 	let period = $state<TimePeriod>(
 		periodParam && Object.hasOwn(PERIOD_PHRASES, periodParam) ? periodParam : '30d'
 	);
-	let shownPeriod: TimePeriod = '30d';
+	let shownPeriod = $state<TimePeriod>('30d');
 
 	let vehicles = $state<Vehicle[]>([]);
 	let ownExpenseCount = $state(0);
 	let periodData = $state<PeriodData>({ summaries: [], shared: [], perDistance: null });
+	let pendingShared = $state<string[]>([]);
+	let fillGeneration = 0;
 	let recentExpensesList = $state<Expense[]>([]);
 	let remindersList = $state<ReminderWithVehicles[]>([]);
 	let policies = $state<InsurancePolicy[]>([]);
@@ -124,6 +127,10 @@
 
 	let ownedVehicles = $derived(vehicles.filter(v => !v.sharedAccess));
 	let sharedVehicles = $derived(vehicles.filter(v => v.sharedAccess));
+	let spendPending = $derived(
+		period !== shownPeriod ? sharedVehicles.map(v => v.id) : pendingShared
+	);
+	let sharedPending = $derived(spendPending.length > 0);
 	let hasLoaded = $state(false);
 	let cachedSince = $derived(hasLoaded && !isLoading && !loadError ? cachedReads.since : null);
 	onDestroy(cachedReads.show());
@@ -357,14 +364,18 @@
 					})
 					.catch(() => null)
 			]);
-			const shared = loadedVehicles.filter(v => v.sharedAccess);
-			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
 			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
-				periodData = { ...ownedPeriod, shared: sharedRows };
-				shownPeriod = selected;
+				showPeriod(
+					selected,
+					ownedPeriod,
+					requestSharedSummaries(
+						selected,
+						loadedVehicles.filter(v => v.sharedAccess)
+					)
+				);
 			}
 			recentExpensesList = recentResponse.data;
 			remindersList = loadedReminders;
@@ -383,6 +394,34 @@
 		} finally {
 			isLoading = false;
 		}
+	}
+
+	interface SharedRequest {
+		vehicleId: string;
+		row: Promise<SharedSummary | null>;
+	}
+
+	function requestSharedSummaries(selected: TimePeriod, shared: Vehicle[]): SharedRequest[] {
+		return shared.map(vehicle => ({
+			vehicleId: vehicle.id,
+			row: sharedSummary(selected, vehicle)
+		}));
+	}
+
+	function showPeriod(shown: TimePeriod, owned: PeriodData, requests: SharedRequest[]) {
+		const generation = ++fillGeneration;
+		const arrived: (SharedSummary | null)[] = requests.map(() => null);
+		periodData = { ...owned, shared: [] };
+		shownPeriod = shown;
+		pendingShared = requests.map(request => request.vehicleId);
+		requests.forEach((request, index) => {
+			void request.row.then(row => {
+				if (generation !== fillGeneration) return;
+				arrived[index] = row;
+				periodData = { ...periodData, shared: arrived.filter(found => found !== null) };
+				pendingShared = pendingShared.filter(id => id !== request.vehicleId);
+			});
+		});
 	}
 
 	function logExpense(category?: string) {
@@ -404,12 +443,11 @@
 		writePeriod(next);
 		isUpdatingPeriod = true;
 		const isCurrent = nextPeriodRequest();
+		const owned = loadPeriodSpend(next, []);
+		const sharedRequests = requestSharedSummaries(next, sharedVehicles);
 		try {
-			const data = await loadPeriodSpend(next, sharedVehicles);
-			if (isCurrent()) {
-				periodData = data;
-				shownPeriod = next;
-			}
+			const data = await owned;
+			if (isCurrent()) showPeriod(next, data, sharedRequests);
 		} catch (error) {
 			if (!isCurrent()) return;
 			period = shownPeriod;
@@ -457,6 +495,8 @@
 		{distanceLabel}
 		isLoading={!hasLoaded}
 		isUpdating={isUpdatingPeriod}
+		totalPending={sharedPending}
+		reserveSplit={sharedVehicles.length > 0}
 		onPeriodChange={handlePeriodChange}
 	>
 		{#snippet actions()}
@@ -484,6 +524,7 @@
 {#snippet vehiclesSection()}
 	<VehicleRowsCard
 		rows={vehicleRows}
+		pendingSpend={spendPending}
 		periodLabel={PERIOD_PHRASES[period].chip}
 		{distanceLabel}
 		{explainNoPerDistance}
@@ -640,6 +681,7 @@
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
+			pendingSpend={spendPending}
 			periodLabel={PERIOD_PHRASES[period].chip}
 			{distanceLabel}
 			{explainNoPerDistance}

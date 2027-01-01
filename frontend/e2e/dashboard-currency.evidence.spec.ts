@@ -83,6 +83,28 @@ function summary(vehicleId: string, amount: number, currency?: string) {
 	};
 }
 
+function splitSummary(vehicleId: string, each: number, currency: string) {
+	return {
+		currency,
+		totalAmount: 3 * each,
+		expenseCount: 3,
+		monthlyAverage: 3 * each,
+		recentAmount: 3 * each,
+		categoryBreakdown: [
+			{ category: 'financial', amount: each, count: 1 },
+			{ category: 'fuel', amount: each, count: 1 },
+			{ category: 'maintenance', amount: each, count: 1 }
+		],
+		monthlyTrend: [],
+		costBuckets: {
+			ownershipTotal: each,
+			runningTotal: 2 * each,
+			previous: null,
+			byVehicle: [{ vehicleId, ownershipTotal: each, runningTotal: 2 * each, previous: null }]
+		}
+	};
+}
+
 const EMPTY_QUERY = {
 	metric: 'cost',
 	unit: 'USD',
@@ -258,6 +280,195 @@ for (const theme of ['light', 'dark'] as const) {
 				await expect(transit).toContainText('€90.00');
 				await expect(transit).not.toContainText('$90.00');
 				await capture(page, testInfo, `dashboard-fresh-load-eur-summary-row-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test('the owned cars show while a shared summary is still on its way, and the shared row fills in when it arrives', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const rows = page.getByTestId('vehicle-rows').getByRole('listitem');
+				await expect(rows.filter({ hasText: 'Daily Driver' })).toContainText('$100.00');
+				const transit = rows.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(transit).not.toContainText('$0.00');
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero).not.toHaveAttribute('aria-busy', 'true');
+				await expect(hero).not.toContainText('$100.00');
+				await capture(page, testInfo, `dashboard-shared-summary-pending-${label}`);
+
+				release();
+
+				await expect(transit).toContainText('$40.00');
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await capture(page, testInfo, `dashboard-shared-summary-arrived-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
+			test('after a period change the shared row and the total wait for the shared summary of the new period', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id && params.get('period') === '7d') {
+						await held;
+					}
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+
+				await page.getByRole('combobox', { name: /^Period:/ }).click();
+				await page.getByRole('option', { name: '7 days', exact: true }).click();
+				await expect(page).toHaveURL(/\/dashboard\?period=7d$/);
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(transit).not.toContainText('$40.00');
+				await expect(hero).not.toContainText('$140.00');
+				await expect(hero).toContainText('Loading spending');
+				await capture(page, testInfo, `dashboard-shared-summary-period-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(transit).toContainText('$40.00');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await expect(page.getByRole('combobox', { name: /^Period:/ })).toBeEnabled();
+				await capture(page, testInfo, `dashboard-shared-summary-period-arrived-${label}`);
+			});
+
+			test('with nothing spent in the period, the split keeps its place when the shared summary arrives', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, () => summary(SHARED_TRANSIT.id, 0, 'USD'), {
+					...summary(OWN_CAMRY.id, 0),
+					currency: 'USD'
+				});
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toBeVisible();
+				const fillUp = page.getByRole('button', { name: 'Log fill-up' }).first();
+				const before = await fillUp.boundingBox();
+				await capture(page, testInfo, `dashboard-shared-summary-zero-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByTestId('dashboard-split-bar')).toBeAttached();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toHaveCount(0);
+				const after = await fillUp.boundingBox();
+				expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThanOrEqual(1);
+				await capture(page, testInfo, `dashboard-shared-summary-zero-arrived-${label}`);
+			});
+
+			test('with amounts that wrap the legend, the legend, the controls and the first row keep their place when the shared summary arrives', async ({
+				page
+			}, testInfo) => {
+				await seed(
+					page,
+					SHARED_TRANSIT,
+					() => splitSummary(SHARED_TRANSIT.id, 100_000_000, 'IDR'),
+					splitSummary(OWN_CAMRY.id, 50_000_000, 'IDR')
+				);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				const rows = page.getByTestId('vehicle-rows');
+				const transit = rows.getByRole('listitem').filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toBeVisible();
+				const legend = hero
+					.getByRole('list', { includeHidden: true })
+					.filter({ hasText: 'Fuel & charging' });
+				const entryBoxes = () =>
+					legend.getByRole('listitem', { includeHidden: true }).evaluateAll(items =>
+						items.map(item => {
+							const box = item.getBoundingClientRect();
+							return { x: box.x, y: box.y, height: box.height };
+						})
+					);
+				const legendOverflow = () => legend.evaluate(list => list.scrollWidth - list.clientWidth);
+				const fillUp = page.getByRole('button', { name: 'Log fill-up' }).first();
+				const firstRow = rows.getByRole('listitem').first();
+				const controlsBefore = await fillUp.boundingBox();
+				const firstRowBefore = await firstRow.boundingBox();
+				const entriesBefore = await entryBoxes();
+				if (width === 375) expect(await legendOverflow()).toBeLessThanOrEqual(0);
+				await capture(page, testInfo, `dashboard-shared-summary-long-legend-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toHaveCount(0);
+				await expect(legend.getByRole('listitem')).toHaveText([
+					/Ownership\s*IDR\s*150,000,000/,
+					/Fuel & charging\s*IDR\s*150,000,000/,
+					/Upkeep\s*IDR\s*150,000,000/
+				]);
+				expect(await entryBoxes()).toEqual(entriesBefore);
+				expect(await fillUp.boundingBox()).toEqual(controlsBefore);
+				expect(await firstRow.boundingBox()).toEqual(firstRowBefore);
+				if (width === 375) expect(await legendOverflow()).toBeLessThanOrEqual(0);
+				await capture(page, testInfo, `dashboard-shared-summary-long-legend-arrived-${label}`);
 
 				const overflow = await page.evaluate(
 					() => document.documentElement.scrollWidth - document.documentElement.clientWidth

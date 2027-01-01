@@ -529,6 +529,7 @@
 	"dash_title": "Dashboard",
 	"dash_load_failed": "Couldn't load the dashboard",
 	"dash_summary_failed": "Couldn't load the expense summary",
+	"dash_spend_loading": "Loading spending",
 	"dash_trend_title": "Running cost by month",
 	"dash_trend_description": "Last 12 months",
 	"dash_trend_series": "Running costs",
