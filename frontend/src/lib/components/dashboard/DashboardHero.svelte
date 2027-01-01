@@ -26,6 +26,7 @@
 		distanceLabel: string;
 		isLoading: boolean;
 		isUpdating?: boolean;
+		totalPending?: boolean;
 		onPeriodChange: (_period: TimePeriod) => void;
 		actions?: Snippet;
 	}
@@ -42,6 +43,7 @@
 		distanceLabel,
 		isLoading,
 		isUpdating = false,
+		totalPending = false,
 		onPeriodChange,
 		actions
 	}: Props = $props();
@@ -53,6 +55,7 @@
 	};
 
 	let phrases = $derived(PERIOD_PHRASES[period]);
+	let figuresPending = $derived(isLoading || totalPending);
 	let change = $derived(percentChange(total, previousTotal));
 	let bucketTotal = $derived(COST_BUCKETS.reduce((sum, bucket) => sum + buckets[bucket], 0));
 	type PeriodSelectComponent = typeof import('./PeriodSelect.svelte').default;
@@ -94,7 +97,7 @@
 	{#if PeriodSelect}
 		<PeriodSelect
 			{period}
-			disabled={isUpdating || isLoading}
+			disabled={isUpdating || figuresPending}
 			initiallyOpen={openOnLoad}
 			focus={focusOnLoad}
 			{onPeriodChange}
@@ -109,7 +112,7 @@
 			aria-label={m.dash_period_label({ period: phrases.chip })}
 			data-slot="select-trigger"
 			data-size="default"
-			disabled={isUpdating || isLoading}
+			disabled={isUpdating || figuresPending}
 			class={cn(SELECT_TRIGGER_CLASS, 'h-10 gap-1.5 rounded-full px-3.5')}
 			onpointerenter={() => void loadPeriodSelect()}
 			onfocus={() => void loadPeriodSelect()}
@@ -134,16 +137,19 @@
 	<div class="space-y-4">
 		<HeroFigure
 			label={phrases.label}
-			value={isLoading ? '\u00a0' : formatCurrency(total, currency)}
+			value={figuresPending ? '\u00a0' : formatCurrency(total, currency)}
 		>
 			{#snippet action()}
 				{@render periodChip()}
 			{/snippet}
 			{#snippet meta()}
 				<div class="flex min-h-9 flex-col gap-y-1 sm:min-h-4 sm:flex-row sm:gap-x-2">
-					{#if isLoading}
+					{#if figuresPending}
 						<Skeleton class="h-4 w-48" />
 						<Skeleton class="h-4 w-32" />
+						{#if !isLoading}
+							<span class="sr-only">{m.dash_spend_loading()}</span>
+						{/if}
 					{:else}
 						{#if change !== null}
 							<span>
@@ -167,7 +173,7 @@
 						{/if}
 					{/if}
 				</div>
-				{#if !isLoading && keptApart.length > 0}
+				{#if !figuresPending && keptApart.length > 0}
 					<ul class="w-full space-y-1" role="list" data-testid="dashboard-kept-apart">
 						{#each keptApart as row (row.currency)}
 							<li>
@@ -183,9 +189,9 @@
 		</HeroFigure>
 	</div>
 
-	{#if isLoading || bucketTotal > 0}
+	{#if figuresPending || bucketTotal > 0}
 		<div>
-			{#if isLoading}
+			{#if figuresPending}
 				<div class="space-y-2" data-testid="dashboard-hero-skeleton">
 					<Skeleton class="h-2.5 w-full rounded-full" />
 					<div class="grid grid-cols-1 gap-y-1 sm:flex sm:gap-x-4">

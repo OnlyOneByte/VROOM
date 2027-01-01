@@ -265,6 +265,45 @@ for (const theme of ['light', 'dark'] as const) {
 				expect(overflow).toBeLessThanOrEqual(0);
 			});
 
+			test('the owned cars show while a shared summary is still on its way, and the shared row fills in when it arrives', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const rows = page.getByTestId('vehicle-rows').getByRole('listitem');
+				await expect(rows.filter({ hasText: 'Daily Driver' })).toContainText('$100.00');
+				const transit = rows.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(transit).not.toContainText('$0.00');
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero).not.toHaveAttribute('aria-busy', 'true');
+				await expect(hero).not.toContainText('$100.00');
+				await capture(page, testInfo, `dashboard-shared-summary-pending-${label}`);
+
+				release();
+
+				await expect(transit).toContainText('$40.00');
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await capture(page, testInfo, `dashboard-shared-summary-arrived-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
+			});
+
 			test("when the owned summary's currency differs from the cached setting, the hero total and its split read in the summary's", async ({
 				page
 			}, testInfo) => {

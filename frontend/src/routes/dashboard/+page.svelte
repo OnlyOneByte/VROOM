@@ -24,8 +24,9 @@
 	import SharingUpdatesCard from '#lib/components/dashboard/SharingUpdatesCard.svelte';
 	import {
 		loadPeriodSpend,
-		sharedSummaries,
-		type PeriodData
+		sharedSummary,
+		type PeriodData,
+		type SharedSummary
 	} from '#lib/components/dashboard/period-spend.ts';
 	import {
 		attentionItems,
@@ -105,6 +106,8 @@
 	let vehicles = $state<Vehicle[]>([]);
 	let ownExpenseCount = $state(0);
 	let periodData = $state<PeriodData>({ summaries: [], shared: [], perDistance: null });
+	let pendingShared = $state<string[]>([]);
+	let sharedPending = $derived(pendingShared.length > 0);
 	let recentExpensesList = $state<Expense[]>([]);
 	let remindersList = $state<ReminderWithVehicles[]>([]);
 	let policies = $state<InsurancePolicy[]>([]);
@@ -357,14 +360,17 @@
 					})
 					.catch(() => null)
 			]);
-			const shared = loadedVehicles.filter(v => v.sharedAccess);
-			const sharedRows = shared.length > 0 ? await sharedSummaries(selected, shared) : [];
 			vehicles = loadedVehicles;
 			warmVehiclePages(loadedVehicles);
 			ownExpenseCount = loadedExpenseCount;
 			if (isCurrentPeriod()) {
-				periodData = { ...ownedPeriod, shared: sharedRows };
+				periodData = ownedPeriod;
 				shownPeriod = selected;
+				fillSharedSummaries(
+					selected,
+					loadedVehicles.filter(v => v.sharedAccess),
+					isCurrentPeriod
+				);
 			}
 			recentExpensesList = recentResponse.data;
 			remindersList = loadedReminders;
@@ -383,6 +389,19 @@
 		} finally {
 			isLoading = false;
 		}
+	}
+
+	function fillSharedSummaries(selected: TimePeriod, shared: Vehicle[], isCurrent: () => boolean) {
+		const arrived: (SharedSummary | null)[] = shared.map(() => null);
+		pendingShared = shared.map(v => v.id);
+		shared.forEach((vehicle, index) => {
+			void sharedSummary(selected, vehicle).then(row => {
+				if (!isCurrent()) return;
+				arrived[index] = row;
+				periodData = { ...periodData, shared: arrived.filter(found => found !== null) };
+				pendingShared = pendingShared.filter(id => id !== vehicle.id);
+			});
+		});
 	}
 
 	function logExpense(category?: string) {
@@ -457,6 +476,7 @@
 		{distanceLabel}
 		isLoading={!hasLoaded}
 		isUpdating={isUpdatingPeriod}
+		totalPending={sharedPending}
 		onPeriodChange={handlePeriodChange}
 	>
 		{#snippet actions()}
@@ -484,6 +504,7 @@
 {#snippet vehiclesSection()}
 	<VehicleRowsCard
 		rows={vehicleRows}
+		pendingSpend={pendingShared}
 		periodLabel={PERIOD_PHRASES[period].chip}
 		{distanceLabel}
 		{explainNoPerDistance}
@@ -640,6 +661,7 @@
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
+			pendingSpend={pendingShared}
 			periodLabel={PERIOD_PHRASES[period].chip}
 			{distanceLabel}
 			{explainNoPerDistance}

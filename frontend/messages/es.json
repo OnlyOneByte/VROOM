@@ -529,6 +529,7 @@
 	"dash_title": "Inicio",
 	"dash_load_failed": "No se pudo cargar el inicio",
 	"dash_summary_failed": "No se pudo cargar el resumen de gastos",
+	"dash_spend_loading": "Cargando gastos",
 	"dash_trend_title": "Coste de uso por mes",
 	"dash_trend_description": "Últimos 12 meses",
 	"dash_trend_series": "Costes de uso",
