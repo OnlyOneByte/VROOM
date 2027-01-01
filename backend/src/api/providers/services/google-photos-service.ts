@@ -1,5 +1,4 @@
-import type { OAuth2Client } from 'google-auth-library';
-import { google } from 'googleapis';
+import { OAuth2Client } from 'google-auth-library';
 import { CONFIG } from '../../../config';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
@@ -160,7 +159,7 @@ export function classifyPhotosApiError(status: number, body: string): SyncError 
 
 // Library API upload is a raw bytes POST, so this uses fetch rather than the googleapis SDK.
 function createRealPhotosClient(refreshToken: string): PhotosClient {
-  const oauth2Client: OAuth2Client = new google.auth.OAuth2(
+  const oauth2Client = new OAuth2Client(
     CONFIG.auth.googleClientId,
     CONFIG.auth.googleClientSecret,
     CONFIG.auth.googleStorageRedirectUri
