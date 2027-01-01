@@ -1,5 +1,16 @@
-import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1174,7 +1185,14 @@ const HEALTHCHECK_EXEC = /^HEALTHCHECK [^\n]*\\\n\s+CMD (\[.*\])$/m;
 const BACKEND_BOOT_STEP = 'Check the backend image boots until healthy';
 const OLD_PROBE_PROOF_STEP = 'Check the boot check catches the old bun run -e healthcheck';
 
-type WorkflowStep = { name?: string; if?: string; run?: string; env?: Record<string, string> };
+type WorkflowStep = {
+  name?: string;
+  if?: string;
+  run?: string;
+  uses?: string;
+  env?: Record<string, string>;
+  with?: Record<string, string | boolean>;
+};
 type Stack = { services: Record<string, { healthcheck?: { test?: unknown } }> };
 type Workflow = { jobs: Record<string, { steps: WorkflowStep[] }> };
 
@@ -1191,8 +1209,8 @@ function stackBackendHealthcheck(stack: string): unknown {
   return (Bun.YAML.parse(repoFile(stack)) as Stack).services.backend?.healthcheck?.test;
 }
 
-function workflowSteps(job: string): WorkflowStep[] {
-  const workflow = Bun.YAML.parse(repoFile('.github/workflows/ci-cd.yml')) as Workflow;
+function workflowSteps(job: string, file = '.github/workflows/ci-cd.yml'): WorkflowStep[] {
+  const workflow = Bun.YAML.parse(repoFile(file)) as Workflow;
   return workflow.jobs[job]?.steps ?? [];
 }
 
@@ -1237,13 +1255,18 @@ function shellQuote(arg: string): string {
   return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
-const DOCKER_STUB =
-  'docker() { if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi; }';
+const DOCKER_STUB = [
+  'docker() {',
+  'if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi;',
+  'if [ "$1" = exec ] && [ -n "$IMAGE_APP_DIR" ]; then shift 2; (cd "$IMAGE_APP_DIR" && "$@"); fi;',
+  '}',
+].join(' ');
 
 async function runBootGate(
   probe: string[],
   status: number,
-  body: string
+  body: string,
+  imageAppDir = ''
 ): Promise<{ exitCode: number; output: string }> {
   const dead = await closedPort();
   const tmp = mkdtempSync(join(tmpdir(), 'boot-gate-'));
@@ -1271,7 +1294,12 @@ async function runBootGate(
           ],
           {
             cwd: join(REPO_ROOT, 'backend'),
-            env: { ...process.env, REF: 'vroom-backend:check', TMPDIR: tmp },
+            env: {
+              ...process.env,
+              REF: 'vroom-backend:check',
+              TMPDIR: tmp,
+              IMAGE_APP_DIR: imageAppDir,
+            },
             stdout: 'pipe',
             stderr: 'pipe',
           }
@@ -1326,6 +1354,8 @@ describe('CI boots the backend image until healthy', () => {
     expect(step?.run).toContain('-e NODE_ENV=production');
     expect(step?.run).toContain('-v /app/data');
     expect(step?.run).toContain('PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)"');
+    expect(step?.run).toContain('createWorker("eng"');
+    expect(step?.run).toContain('docker exec backend-check timeout 60 bun --no-install -e');
     expect(
       step?.run,
       'overriding the test command would check a probe the image does not ship'
@@ -1363,7 +1393,7 @@ describe('CI boots the backend image until healthy', () => {
   });
 });
 
-const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl'];
+const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl', 'timeout', 'bun'];
 const missingBootGateTools = BOOT_GATE_TOOLS.filter((tool) => !Bun.which(tool));
 const bootGateSkipNote =
   missingBootGateTools.length > 0
@@ -1406,6 +1436,359 @@ describe(`the backend boot gate run against a stand-in backend${bootGateSkipNote
       );
     }
   );
+});
+
+const RUNTIME_MODULES_RUN = /^RUN (bun scripts\/runtime-modules\.ts (?:.*\\\n)*.*)$/m;
+const STAGED_MODULES_COPY = /^COPY --from=builder (\S+)\/node_modules \.\/node_modules$/m;
+const UNBUNDLED_ROOTS = ['tesseract.js', '@tesseract.js-data/eng'];
+const BUNDLED_DEPENDENCIES = [
+  'googleapis',
+  'google-auth-library',
+  '@aws-sdk/client-s3',
+  'csv-parse',
+  'drizzle-orm',
+  'hono',
+  'zod',
+];
+const LEGACY_BUILDER_INSTRUCTIONS = new Set([
+  'FROM',
+  'WORKDIR',
+  'COPY',
+  'RUN',
+  'ENV',
+  'USER',
+  'EXPOSE',
+  'HEALTHCHECK',
+  'ENTRYPOINT',
+  'CMD',
+]);
+const BUILDKIT_ONLY_SYNTAX =
+  /<<|--mount|--link|--chmod|--parents|--exclude|^#\s*(?:syntax|check)=/m;
+const LOCKFILE_CHECK_STEP = 'Check the dependency scan read the backend lockfile';
+
+type LockPackage = [
+  string,
+  string,
+  { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }?,
+];
+
+function dockerStage(name: string): string {
+  const stages = repoFile('backend/Dockerfile').split(/^(?=FROM )/m);
+  return stages.find((stage) => stage.split('\n')[0]?.endsWith(` AS ${name}`)) ?? '';
+}
+
+function dockerInstructions(dockerfile: string): string[] {
+  const instructions: string[] = [];
+  let continued = false;
+  for (const line of dockerfile.split('\n')) {
+    if (!continued && line.trim() !== '' && !line.startsWith('#')) {
+      instructions.push(line.split(' ')[0] ?? '');
+    }
+    continued = line.endsWith('\\');
+  }
+  return instructions;
+}
+
+function stagedModulesDir(): string {
+  return dockerStage('production').match(STAGED_MODULES_COPY)?.[1] ?? '';
+}
+
+function runtimeModulesRun(): string {
+  const run = dockerStage('builder').match(RUNTIME_MODULES_RUN)?.[1] ?? '';
+  expect(run, 'the builder stage runs bun scripts/runtime-modules.ts').not.toBe('');
+  return run;
+}
+
+async function runModulesStep(
+  builder: string,
+  staging: string
+): Promise<{ exitCode: number; output: string }> {
+  const staged = stagedModulesDir();
+  const run = runtimeModulesRun()
+    .split(/(\s+)/)
+    .map((word) =>
+      word === staged || word.startsWith(`${staged}/`) ? staging + word.slice(staged.length) : word
+    )
+    .join('');
+  const step = Bun.spawn(['bash', '-ec', run], { cwd: builder, stdout: 'pipe', stderr: 'pipe' });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    step.exited,
+    new Response(step.stdout).text(),
+    new Response(step.stderr).text(),
+  ]);
+  return { exitCode, output: stdout + stderr };
+}
+
+function builderContext(root: string, name: string, nodeModules: string): string {
+  const builder = join(root, name);
+  mkdirSync(builder);
+  symlinkSync(join(REPO_ROOT, 'backend', 'scripts'), join(builder, 'scripts'));
+  symlinkSync(nodeModules, join(builder, 'node_modules'));
+  return builder;
+}
+
+function packageNames(nodeModules: string): string[] {
+  if (!existsSync(nodeModules)) return [];
+  return readdirSync(nodeModules).flatMap((entry) =>
+    entry.startsWith('@')
+      ? readdirSync(join(nodeModules, entry)).map((pkg) => `${entry}/${pkg}`)
+      : [entry]
+  );
+}
+
+function shippedPackages(nodeModules: string, prefix = ''): string[] {
+  return packageNames(nodeModules).flatMap((name) => {
+    const dir = join(nodeModules, name);
+    const path = `${prefix}${name}`;
+    const own = existsSync(join(dir, 'package.json')) ? [path] : [];
+    return [...own, ...shippedPackages(join(dir, 'node_modules'), `${path}/node_modules/`)];
+  });
+}
+
+function lockedClosure(): string[] {
+  const lock = Bun.JSONC.parse(repoFile('backend/bun.lock')) as {
+    packages: Record<string, LockPackage>;
+  };
+  const resolve = (name: string, from: string[]): string[] | undefined => {
+    for (let depth = from.length; depth >= 0; depth--) {
+      const chain = [...from.slice(0, depth), name];
+      if (chain.join('/') in lock.packages) return chain;
+    }
+    return undefined;
+  };
+  const closure = new Map<string, string[]>();
+  const pending = UNBUNDLED_ROOTS.map((name) => resolve(name, []));
+  for (let chain = pending.pop(); chain; chain = pending.pop()) {
+    const key = chain.join('/');
+    if (closure.has(key)) continue;
+    closure.set(key, chain);
+    const meta = lock.packages[key]?.[2] ?? {};
+    const deps = Object.keys({ ...meta.dependencies, ...meta.optionalDependencies });
+    pending.push(...deps.map((dep) => resolve(dep, chain)));
+  }
+  return [...closure.values()].map((chain) => chain.join('/node_modules/')).sort();
+}
+
+describe('the backend image ships only the modules its bundle loads', () => {
+  const OK = JSON.stringify({ status: 'ok' });
+  let root = '';
+  let app = '';
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'image-modules-'));
+    const builder = builderContext(root, 'builder', join(REPO_ROOT, 'backend', 'node_modules'));
+    const staging = join(root, 'staging');
+    const step = await runModulesStep(builder, staging);
+    expect(step.exitCode, step.output).toBe(0);
+    app = join(root, 'app');
+    mkdirSync(app);
+    renameSync(join(staging, 'node_modules'), join(app, 'node_modules'));
+  }, SETUP_TIMEOUT_MS);
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  test('the production stage installs nothing and copies in only the bundles, migrations and unbundled modules', () => {
+    const production = dockerStage('production');
+    expect(production).not.toMatch(/\bbun (?:install|add|i)\b/);
+    expect(production).toMatch(/^COPY --chown=bun:bun package\.json \.\/$/m);
+    expect(matches(production, /^COPY --from=builder (.+)$/gm)).toEqual([
+      `${stagedModulesDir()}/node_modules ./node_modules`,
+      '/app/dist ./dist',
+      '/app/drizzle ./drizzle',
+      '/app/drizzle-pg ./drizzle-pg',
+    ]);
+  });
+
+  test('the modules are staged in a fresh directory outside the copied build context', () => {
+    const staging = stagedModulesDir();
+    expect(staging).toMatch(/^\/[^/]+$/);
+    expect(dockerStage('builder')).toMatch(/^WORKDIR \/app$/m);
+    expect(staging.startsWith('/app')).toBe(false);
+    expect(runtimeModulesRun().startsWith(`bun scripts/runtime-modules.ts ${staging} &&`)).toBe(
+      true
+    );
+  });
+
+  test('the Dockerfile parses on the legacy builder that Docker 20.10 runs by default', () => {
+    const dockerfile = repoFile('backend/Dockerfile');
+    expect(dockerfile).not.toMatch(BUILDKIT_ONLY_SYNTAX);
+    for (const instruction of dockerInstructions(dockerfile)) {
+      expect(LEGACY_BUILDER_INSTRUCTIONS).toContain(instruction);
+    }
+  });
+
+  test('the image modules are exactly the locked tesseract closure, nested packages included', () => {
+    const expected = lockedClosure();
+    expect(expected).toEqual(expect.arrayContaining(['tesseract.js-core', 'zlibjs', 'whatwg-url']));
+    for (const bundled of BUNDLED_DEPENDENCIES) expect(expected).not.toContain(bundled);
+    expect(shippedPackages(join(app, 'node_modules')).sort()).toEqual(expected);
+  });
+
+  test('the image modules keep the tesseract deletions', () => {
+    const core = readdirSync(join(app, 'node_modules', 'tesseract.js-core'));
+    expect(core.filter((file) => file.endsWith('.wasm.js'))).toEqual([]);
+    expect(core.filter((file) => file.endsWith('.wasm')).length).toBeGreaterThan(0);
+    const eng = join(app, 'node_modules', '@tesseract.js-data', 'eng');
+    expect(existsSync(join(eng, '4.0.0'))).toBe(false);
+    expect(existsSync(join(eng, '4.0.0_best_int', 'eng.traineddata.gz'))).toBe(true);
+  });
+
+  test('the module step fails the build when a module it needs is not installed', async () => {
+    const empty = join(root, 'empty-node-modules');
+    mkdirSync(empty);
+    const builder = builderContext(root, 'empty-builder', empty);
+    const step = await runModulesStep(builder, join(root, 'empty-staging'));
+    expect(step.exitCode).not.toBe(0);
+    expect(step.output).toContain('is not installed');
+  });
+
+  test('the module step fails the build rather than add to a staging directory that already exists', async () => {
+    const builder = builderContext(
+      root,
+      'stale-builder',
+      join(REPO_ROOT, 'backend', 'node_modules')
+    );
+    const staging = join(root, 'stale-staging');
+    mkdirSync(join(staging, 'node_modules', 'extra-package'), { recursive: true });
+    writeFileSync(join(staging, 'node_modules', 'extra-package', 'package.json'), '{}');
+    const step = await runModulesStep(builder, staging);
+    expect(step.exitCode).not.toBe(0);
+    expect(step.output).toContain('EEXIST');
+  });
+
+  gateTest('the boot gate passes an image whose modules start a tesseract eng worker', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 200, OK, app);
+    expect(gate.exitCode, gate.output).toBe(0);
+  });
+
+  gateTest(
+    'the boot gate rejects an image whose modules cannot start a tesseract eng worker',
+    async () => {
+      const broken = join(root, 'broken');
+      cpSync(app, broken, {
+        recursive: true,
+        filter: (path) => !path.endsWith(`${sep}tesseract.js-core`),
+      });
+      const gate = await runBootGate(backendHealthcheck(), 200, OK, broken);
+      expect(gate.exitCode).toBe(1);
+      expect(gate.output).toContain('cannot start a tesseract eng worker');
+    }
+  );
+});
+
+describe('CI keeps the backend image honest now that dist/ inlines its dependencies', () => {
+  const dependencyScan = (job: string) =>
+    workflowSteps(job).find((step) => step.with?.output === 'backend-dependencies.json');
+  const lockfileCheck = (job: string) =>
+    workflowSteps(job).find((step) => step.name === LOCKFILE_CHECK_STEP);
+
+  test.each([
+    ['check-images', 'HIGH,CRITICAL', '0'],
+    ['build-images', 'CRITICAL', '1'],
+  ])('%s scans the locked backend dependencies that dist/ bundles', (job, severity, exitCode) => {
+    const scan = dependencyScan(job);
+    expect(scan?.if).toBe("matrix.image == 'backend'");
+    expect(scan?.uses).toStartWith('aquasecurity/trivy-action@');
+    expect(scan?.with).toMatchObject({
+      'scan-ref': './backend',
+      scanners: 'vuln',
+      severity,
+      'ignore-unfixed': true,
+      'list-all-pkgs': true,
+      format: 'json',
+      output: 'backend-dependencies.json',
+      'exit-code': exitCode,
+    });
+    const names = workflowSteps(job).map((step) => step.name);
+    expect(names.indexOf(LOCKFILE_CHECK_STEP)).toBe(names.indexOf(scan?.name) + 1);
+    expect(lockfileCheck(job)?.if).toBe("matrix.image == 'backend'");
+    expect(lockfileCheck(job)?.run).toContain('backend-dependencies.json');
+  });
+
+  test('the release gate fails before it records the digest that gets tagged', () => {
+    const names = workflowSteps('build-images').map((step) => step.name);
+    expect(names.indexOf(LOCKFILE_CHECK_STEP)).toBeLessThan(names.indexOf('Record the digest'));
+    expect(names.indexOf(LOCKFILE_CHECK_STEP)).toBeGreaterThan(
+      names.indexOf('Build and push by digest')
+    );
+  });
+
+  test('the release run publishes fixable high and critical lockfile findings before the gate', () => {
+    const steps = workflowSteps('build-images');
+    const imageScan = steps.find((step) => step.name === 'Scan the image');
+    const sarifScan = steps.find((step) => step.with?.output === 'trivy-lockfile.sarif');
+    expect(sarifScan?.if).toBe("matrix.image == 'backend'");
+    expect(sarifScan?.uses).toBe(imageScan?.uses ?? '');
+    expect(sarifScan?.with).toEqual({
+      'scan-type': 'fs',
+      'scan-ref': 'backend',
+      format: 'sarif',
+      output: 'trivy-lockfile.sarif',
+      severity: 'HIGH,CRITICAL',
+      'limit-severities-for-sarif': true,
+      'ignore-unfixed': true,
+      'skip-setup-trivy': true,
+    });
+    const upload = steps.find((step) => step.with?.sarif_file === 'trivy-lockfile.sarif');
+    expect(upload?.if).toBe("matrix.image == 'backend'");
+    expect(upload?.uses).toBe('github/codeql-action/upload-sarif@v4');
+    expect(upload?.with?.category).toBe(`lockfile-backend-\${{ matrix.arch }}`);
+    const sarifAt = steps.indexOf(sarifScan as WorkflowStep);
+    const uploadAt = steps.indexOf(upload as WorkflowStep);
+    expect(sarifAt).toBeGreaterThan(-1);
+    expect(uploadAt).toBe(sarifAt + 1);
+    const gateAt = steps.findIndex((step) => step.with?.output === 'backend-dependencies.json');
+    expect(gateAt).toBe(uploadAt + 1);
+  });
+
+  test('the weekly refresh lists fixable high and critical lockfile findings after the image ones', () => {
+    const steps = workflowSteps('refresh', '.github/workflows/image-refresh.yml');
+    const imageListing = steps.findIndex(
+      (step) => step.name === 'List fixable high and critical findings'
+    );
+    expect(imageListing).toBeGreaterThan(-1);
+    const lockfileListing = steps[imageListing + 1];
+    expect(lockfileListing?.uses).toBe(steps[imageListing]?.uses ?? '');
+    expect(lockfileListing?.with).toEqual({
+      'scan-type': 'fs',
+      'scan-ref': 'backend',
+      severity: 'HIGH,CRITICAL',
+      'ignore-unfixed': true,
+      'skip-setup-trivy': true,
+    });
+  });
+
+  test('the pull request and release runs check the scan read the lockfile the same way', () => {
+    expect(lockfileCheck('check-images')?.run).toBe(lockfileCheck('build-images')?.run ?? '');
+  });
+
+  test('a pull request measures the amd64 image size of its base commit too', () => {
+    const steps = workflowSteps('check-images');
+    const base = steps.find((step) => step.with?.tags === 'vroom-backend:base');
+    expect(base?.with).toMatchObject({
+      context: './base/backend',
+      file: './base/backend/Dockerfile',
+      platforms: 'linux/amd64',
+      load: true,
+    });
+    const checkout = steps.find((step) => step.with?.path === 'base');
+    expect(checkout?.with?.ref).toBe(`\${{ github.event.pull_request.base.sha }}`);
+    const compare = steps.find(
+      (step) => step.name === 'Compare the image size with the base commit'
+    );
+    expect(compare?.run).toContain("docker image inspect -f '{{.Size}}' vroom-backend:base");
+    expect(compare?.run).toContain("docker image inspect -f '{{.Size}}' vroom-backend:check");
+    const pullRequestOnly = "matrix.image == 'backend' && github.event_name == 'pull_request'";
+    for (const step of [checkout, base, compare]) expect(step?.if).toBe(pullRequestOnly);
+  });
+
+  test('a change to the module script rebuilds the images on its pull request', () => {
+    const detect = workflowSteps('changes').find((step) => step.run?.includes('images=true'));
+    const pattern = detect?.run?.match(/grep -qE '([^']+)'/)?.[1] ?? '';
+    expect(pattern).not.toBe('');
+    expect('backend/scripts/runtime-modules.ts').toMatch(new RegExp(pattern));
+    expect('backend/Dockerfile').toMatch(new RegExp(pattern));
+  });
 });
 
 describe('the frontend image runs the Node CI tests', () => {
