@@ -1,5 +1,16 @@
-import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1237,13 +1248,18 @@ function shellQuote(arg: string): string {
   return `'${arg.replaceAll("'", `'\\''`)}'`;
 }
 
-const DOCKER_STUB =
-  'docker() { if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi; }';
+const DOCKER_STUB = [
+  'docker() {',
+  'if [ "$1" = inspect ]; then for name; do :; done; if probe "$name" > /dev/null 2>&1; then echo running/healthy; else echo running/unhealthy; fi; fi;',
+  'if [ "$1" = exec ] && [ -n "$IMAGE_APP_DIR" ]; then shift 2; (cd "$IMAGE_APP_DIR" && "$@"); fi;',
+  '}',
+].join(' ');
 
 async function runBootGate(
   probe: string[],
   status: number,
-  body: string
+  body: string,
+  imageAppDir = ''
 ): Promise<{ exitCode: number; output: string }> {
   const dead = await closedPort();
   const tmp = mkdtempSync(join(tmpdir(), 'boot-gate-'));
@@ -1271,7 +1287,12 @@ async function runBootGate(
           ],
           {
             cwd: join(REPO_ROOT, 'backend'),
-            env: { ...process.env, REF: 'vroom-backend:check', TMPDIR: tmp },
+            env: {
+              ...process.env,
+              REF: 'vroom-backend:check',
+              TMPDIR: tmp,
+              IMAGE_APP_DIR: imageAppDir,
+            },
             stdout: 'pipe',
             stderr: 'pipe',
           }
@@ -1326,6 +1347,8 @@ describe('CI boots the backend image until healthy', () => {
     expect(step?.run).toContain('-e NODE_ENV=production');
     expect(step?.run).toContain('-v /app/data');
     expect(step?.run).toContain('PROVIDER_ENCRYPTION_KEY="$(openssl rand -hex 32)"');
+    expect(step?.run).toContain('createWorker("eng"');
+    expect(step?.run).toContain('docker exec backend-check timeout 60 bun --no-install -e');
     expect(
       step?.run,
       'overriding the test command would check a probe the image does not ship'
@@ -1363,7 +1386,7 @@ describe('CI boots the backend image until healthy', () => {
   });
 });
 
-const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl'];
+const BOOT_GATE_TOOLS = ['bash', 'curl', 'jq', 'openssl', 'timeout', 'bun'];
 const missingBootGateTools = BOOT_GATE_TOOLS.filter((tool) => !Bun.which(tool));
 const bootGateSkipNote =
   missingBootGateTools.length > 0
@@ -1404,6 +1427,127 @@ describe(`the backend boot gate run against a stand-in backend${bootGateSkipNote
       expect(gate.output).toContain(
         'The healthcheck reports running/healthy with no backend running, so it cannot catch a dead one'
       );
+    }
+  );
+});
+
+const RUNTIME_MODULES_SCRIPT = /^COPY <<'EOF' (\S+)\n([\s\S]*?)\nEOF$/m;
+const RUNTIME_MODULES = 'runtime/node_modules';
+const UNBUNDLED_CLOSURE = ['tesseract.js', 'tesseract.js-core', '@tesseract.js-data/eng', 'zlibjs'];
+const BUNDLED_DEPENDENCIES = [
+  'googleapis',
+  'google-auth-library',
+  '@aws-sdk/client-s3',
+  'drizzle-orm',
+  'hono',
+  'zod',
+];
+
+function dockerStage(name: string): string {
+  const stages = repoFile('backend/Dockerfile').split(/^(?=FROM )/m);
+  return stages.find((stage) => stage.split('\n')[0]?.endsWith(` AS ${name}`)) ?? '';
+}
+
+function runtimeModulesStep(): { name: string; script: string; run: string } {
+  const builder = dockerStage('builder');
+  const [, name = '', script = ''] = builder.match(RUNTIME_MODULES_SCRIPT) ?? [];
+  expect(name, "the builder stage writes its module script with COPY <<'EOF'").not.toBe('');
+  const runLine = new RegExp(`^RUN (bun ${name.replaceAll('.', '\\.')} (?:.*\\\\\\n)*.*)$`, 'm');
+  const run = builder.match(runLine)?.[1] ?? '';
+  expect(run, `the builder stage runs bun ${name}`).not.toBe('');
+  return { name, script, run };
+}
+
+async function runModulesStep(builder: string): Promise<{ exitCode: number; output: string }> {
+  const { name, script, run } = runtimeModulesStep();
+  writeFileSync(join(builder, name), script);
+  const step = Bun.spawn(['bash', '-ec', run], { cwd: builder, stdout: 'pipe', stderr: 'pipe' });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    step.exited,
+    new Response(step.stdout).text(),
+    new Response(step.stderr).text(),
+  ]);
+  return { exitCode, output: stdout + stderr };
+}
+
+function installedPackages(nodeModules: string): string[] {
+  return readdirSync(nodeModules).flatMap((entry) =>
+    entry.startsWith('@')
+      ? readdirSync(join(nodeModules, entry)).map((pkg) => `${entry}/${pkg}`)
+      : [entry]
+  );
+}
+
+describe('the backend image ships only the modules its bundle loads', () => {
+  const OK = JSON.stringify({ status: 'ok' });
+  let root = '';
+  let app = '';
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'image-modules-'));
+    const builder = join(root, 'builder');
+    mkdirSync(builder);
+    symlinkSync(join(REPO_ROOT, 'backend', 'node_modules'), join(builder, 'node_modules'));
+    const step = await runModulesStep(builder);
+    expect(step.exitCode, step.output).toBe(0);
+    app = join(root, 'app');
+    mkdirSync(app);
+    renameSync(join(builder, RUNTIME_MODULES), join(app, 'node_modules'));
+  }, SETUP_TIMEOUT_MS);
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  test('the production stage installs nothing and copies in only the bundles, migrations and unbundled modules', () => {
+    const production = dockerStage('production');
+    expect(production).not.toMatch(/\bbun (?:install|add|i)\b/);
+    expect(production).toMatch(/^COPY --chown=bun:bun package\.json \.\/$/m);
+    expect(matches(production, /^COPY --from=builder (.+)$/gm)).toEqual([
+      `/app/${RUNTIME_MODULES} ./node_modules`,
+      '/app/dist ./dist',
+      '/app/drizzle ./drizzle',
+      '/app/drizzle-pg ./drizzle-pg',
+    ]);
+  });
+
+  test('the image modules are the tesseract closure, without the dependencies dist/ inlines', () => {
+    const shipped = installedPackages(join(app, 'node_modules'));
+    expect(shipped).toEqual(expect.arrayContaining(UNBUNDLED_CLOSURE));
+    for (const bundled of BUNDLED_DEPENDENCIES) expect(shipped).not.toContain(bundled);
+  });
+
+  test('the image modules keep the tesseract deletions', () => {
+    const core = readdirSync(join(app, 'node_modules', 'tesseract.js-core'));
+    expect(core.filter((file) => file.endsWith('.wasm.js'))).toEqual([]);
+    expect(core.filter((file) => file.endsWith('.wasm')).length).toBeGreaterThan(0);
+    const eng = join(app, 'node_modules', '@tesseract.js-data', 'eng');
+    expect(existsSync(join(eng, '4.0.0'))).toBe(false);
+    expect(existsSync(join(eng, '4.0.0_best_int', 'eng.traineddata.gz'))).toBe(true);
+  });
+
+  test('the module step fails the build when a module it needs is not installed', async () => {
+    const builder = join(root, 'empty-builder');
+    mkdirSync(join(builder, 'node_modules'), { recursive: true });
+    const step = await runModulesStep(builder);
+    expect(step.exitCode).not.toBe(0);
+    expect(step.output).toContain('is not installed');
+  });
+
+  gateTest('the boot gate passes an image whose modules start a tesseract eng worker', async () => {
+    const gate = await runBootGate(backendHealthcheck(), 200, OK, app);
+    expect(gate.exitCode, gate.output).toBe(0);
+  });
+
+  gateTest(
+    'the boot gate rejects an image whose modules cannot start a tesseract eng worker',
+    async () => {
+      const broken = join(root, 'broken');
+      cpSync(app, broken, {
+        recursive: true,
+        filter: (path) => !path.endsWith(`${sep}tesseract.js-core`),
+      });
+      const gate = await runBootGate(backendHealthcheck(), 200, OK, broken);
+      expect(gate.exitCode).toBe(1);
+      expect(gate.output).toContain('cannot start a tesseract eng worker');
     }
   );
 });

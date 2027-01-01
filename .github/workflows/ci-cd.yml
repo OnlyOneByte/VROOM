@@ -1036,6 +1036,23 @@ jobs:
             echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
             exit 1
           fi
+          ocr_probe='
+            const { dirname, join } = require("node:path");
+            const { createWorker } = require("tesseract.js");
+            const worker = await createWorker("eng", 1, {
+              workerPath: require.resolve("tesseract.js/src/worker-script/node/index.js"),
+              langPath: join(dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int"),
+              gzip: true,
+              cacheMethod: "none",
+            });
+            await worker.terminate();
+          '
+          if ! docker exec backend-check timeout 60 bun --no-install -e "$ocr_probe"; then
+            docker logs backend-check
+            echo "::error::The backend image cannot start a tesseract eng worker from the node_modules it ships"
+            exit 1
+          fi
+          echo "Backend image size: $(docker image inspect -f "{{.Size}}" "$REF") bytes"
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
@@ -1195,6 +1212,23 @@ jobs:
             echo "::error::/health must answer 200 with status ok, got $code: $(cat "$health")"
             exit 1
           fi
+          ocr_probe='
+            const { dirname, join } = require("node:path");
+            const { createWorker } = require("tesseract.js");
+            const worker = await createWorker("eng", 1, {
+              workerPath: require.resolve("tesseract.js/src/worker-script/node/index.js"),
+              langPath: join(dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int"),
+              gzip: true,
+              cacheMethod: "none",
+            });
+            await worker.terminate();
+          '
+          if ! docker exec backend-check timeout 60 bun --no-install -e "$ocr_probe"; then
+            docker logs backend-check
+            echo "::error::The backend image cannot start a tesseract eng worker from the node_modules it ships"
+            exit 1
+          fi
+          echo "Backend image size: $(docker image inspect -f "{{.Size}}" "$REF") bytes"
           docker rm -fv backend-check
           docker run -d --name backend-down --entrypoint sleep \
             --health-interval 2s --health-start-period 1s --health-retries 1 "$REF" 300
