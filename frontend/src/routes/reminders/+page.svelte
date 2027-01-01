@@ -80,25 +80,31 @@
 
 	let fetches = 0;
 	let shown = 0;
+	let feedShown = 0;
 	let fetchesInFlight = 0;
-	let inboxOwner: string | undefined;
+	let feedOwner: string | undefined;
+
+	function showFeed(run: number, owner: string | undefined, feed: ReminderNotification[]) {
+		if (run < feedShown) return;
+		feedShown = run;
+		feedOwner = owner;
+		notifications = feed.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
+		notificationsFirst = notifications.some(n => !n.isRead);
+	}
 
 	async function fetchAll() {
 		const run = ++fetches;
 		const owner = authStore.user?.id;
 		fetchesInFlight++;
-		const [reminderList, vehicleList, notificationList] = await Promise.all([
+		const [reminderList, vehicleList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
-			reminderApi.getNotifications()
+			reminderApi.getNotifications(undefined, owner).then(feed => showFeed(run, owner, feed))
 		]).finally(() => fetchesInFlight--);
 		if (run < shown) return;
 		shown = run;
-		inboxOwner = owner;
 		reminders = reminderList;
 		vehicles = vehicleList;
-		notifications = notificationList.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
-		notificationsFirst = notifications.some(n => !n.isRead);
 	}
 
 	const readHere: Record<string, boolean> = {};
@@ -160,7 +166,7 @@
 		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
 		try {
-			await reminderApi.markAllNotificationsRead(inboxOwner);
+			await reminderApi.markAllNotificationsRead(feedOwner);
 		} catch (error) {
 			for (const n of unread) readHere[n.id] = false;
 			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
@@ -170,6 +176,8 @@
 			await load();
 			return;
 		}
+		for (const n of notifications) readHere[n.id] = true;
+		notifications = notifications.map(n => ({ ...n, isRead: true }));
 		if (refreshWasInFlight || fetches !== fetchesBefore) await fetchAll().catch(() => undefined);
 	}
 

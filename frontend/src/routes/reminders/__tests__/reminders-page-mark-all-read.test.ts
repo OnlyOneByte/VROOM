@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import {
 	ApiError,
 	SERVER_FAILURE_MESSAGE,
+	UNEXPECTED_FAILURE_MESSAGE,
 	userFacingErrorMessage
 } from '#lib/utils/error-handling.ts';
 
@@ -104,6 +105,51 @@ describe('/reminders Mark all read', () => {
 			undefined,
 			BOUND_TO_USER_A
 		);
+	});
+
+	test('loads the inbox bound to the signed-in account', async () => {
+		render(Page);
+		await screen.findByRole('button', { name: 'Mark all read' });
+
+		expect(api.get).toHaveBeenCalledWith('/reminders/notifications', BOUND_TO_USER_A);
+	});
+
+	test('binds the request to the account of the inbox shown after a refresh', async () => {
+		const listening = new EventTarget();
+		const subscribe = vi
+			.spyOn(window, 'addEventListener')
+			.mockImplementation(listening.addEventListener.bind(listening));
+		onTestFinished(() => subscribe.mockRestore());
+		render(Page);
+		const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+		auth.user = { id: 'user-b' };
+		listening.dispatchEvent(new Event('reminderssynced'));
+		await waitFor(() => expect(notificationReads()).toBe(2));
+		await waitFor(() => expect(unreadShown()).toBe(UNREAD_COUNT));
+
+		await fireEvent.click(markAll);
+
+		await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+		expect(api.get).toHaveBeenLastCalledWith('/reminders/notifications', {
+			headers: { 'X-Queued-For': 'user-b' }
+		});
+		expect(api.put).toHaveBeenCalledWith('/reminders/notifications/read', undefined, {
+			headers: { 'X-Queued-For': 'user-b' }
+		});
+	});
+
+	test('sends nothing when the inbox has no bound owner and says why', async () => {
+		auth.user = null;
+		render(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+
+		await waitFor(() =>
+			expect(showError).toHaveBeenCalledWith(
+				`Couldn't mark the notifications as read. ${UNEXPECTED_FAILURE_MESSAGE}`
+			)
+		);
+		await waitFor(() => expect(unreadShown()).toBe(UNREAD_COUNT));
+		expect(api.put).not.toHaveBeenCalled();
 	});
 
 	test('a refusal for another account leaves every notification unread and says why', async () => {

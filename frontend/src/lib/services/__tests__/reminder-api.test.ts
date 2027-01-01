@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { BackendExpenseResponse, RecurringCostSummary } from '#lib/types/index.ts';
-import { ApiError } from '#lib/utils/error-handling.ts';
+import { ApiError, UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
 vi.mock('../api-client', () => ({
 	apiClient: {
@@ -230,18 +230,47 @@ describe('reminderApi.getNotifications — unreadOnly gating', () => {
 	it('no arg → bare notifications path', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.getNotifications();
-		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications');
+		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications', {});
 	});
 
 	it('unreadOnly=true → ?unreadOnly=true', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.getNotifications(true);
-		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications?unreadOnly=true');
+		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications?unreadOnly=true', {});
 	});
 
 	it('unreadOnly=false → bare path (falsy → no query)', async () => {
 		mockGet.mockResolvedValueOnce([]);
 		await reminderApi.getNotifications(false);
-		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications');
+		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications', {});
+	});
+});
+
+describe('reminderApi notifications bound to an account', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('getNotifications sends X-Queued-For for the account it loads', async () => {
+		mockGet.mockResolvedValueOnce([]);
+		await reminderApi.getNotifications(undefined, 'user-a');
+		expect(mockGet).toHaveBeenCalledWith('/reminders/notifications', {
+			headers: { 'X-Queued-For': 'user-a' }
+		});
+	});
+
+	it('markAllNotificationsRead sends X-Queued-For equal to the feed owner', async () => {
+		mockPut.mockResolvedValueOnce({ count: 2 });
+		await expect(reminderApi.markAllNotificationsRead('user-a')).resolves.toEqual({ count: 2 });
+		expect(mockPut).toHaveBeenCalledWith('/reminders/notifications/read', undefined, {
+			headers: { 'X-Queued-For': 'user-a' }
+		});
+	});
+
+	it('markAllNotificationsRead sends no request without a feed owner', async () => {
+		await expect(reminderApi.markAllNotificationsRead(undefined)).rejects.toThrow(
+			UNEXPECTED_FAILURE_MESSAGE
+		);
+		expect(mockPut).not.toHaveBeenCalled();
 	});
 });

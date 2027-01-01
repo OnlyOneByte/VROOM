@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { cachedReads } from '#lib/stores/offline.svelte.ts';
+import { ApiError } from '#lib/utils/error-handling.ts';
 
 vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
@@ -263,6 +264,51 @@ describe('/reminders with saved data', () => {
 
 		await expectEveryNotificationRead();
 		expect(getNotifications).toHaveBeenCalledTimes(3);
+	});
+
+	test('a refresh that lands after mark-all-read with stale unread rows keeps them read', async () => {
+		const stale = [NOTICE, NEW_NOTICE];
+		getNotifications.mockResolvedValue(stale);
+		render(Page);
+		await settle();
+
+		const answer = pendingMarkAll(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		let deliver = (_rows: unknown[]) => {};
+		getNotifications.mockImplementationOnce(() => new Promise(done => (deliver = done)));
+		heard('reminderssynced');
+		await settle();
+		answer();
+		await settle();
+		deliver(stale);
+		await settle();
+
+		await expectEveryNotificationRead();
+	});
+
+	test('a refresh whose vehicles fail after mark-all-read still shows its notifications read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		const answer = pendingMarkAll(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		getNotifications.mockResolvedValueOnce([NOTICE, NEW_NOTICE]);
+		heard('reminderssynced');
+		await settle();
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		const LATER_NOTICE = { ...NOTICE, id: 'n3', isRead: true };
+		getNotifications.mockResolvedValue([
+			{ ...NOTICE, isRead: true },
+			{ ...NEW_NOTICE, isRead: true },
+			LATER_NOTICE
+		]);
+		getVehicles.mockRejectedValue(new ApiError('down', 503));
+		answer();
+		await settle();
+
+		await expectEveryNotificationRead();
+		expect(screen.getByTestId('notification-n3')).not.toHaveTextContent('(unread)');
 	});
 
 	test('a mark all read that fails shows every notification as new again', async () => {

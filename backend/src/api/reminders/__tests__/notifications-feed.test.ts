@@ -188,9 +188,14 @@ describe('mark all reminder notifications read', () => {
     expect(await unreadIds()).toEqual(['owner-1', 'owner-2', 'stranger-1']);
   });
 
-  async function markAllFor(cookie: string, queuedFor: string): Promise<Response> {
-    return ctx.app.request('/api/v1/reminders/notifications/read', {
-      method: 'PUT',
+  async function boundRequest(
+    method: 'GET' | 'PUT',
+    path: string,
+    cookie: string,
+    queuedFor: string
+  ): Promise<Response> {
+    return ctx.app.request(path, {
+      method,
       headers: {
         'Sec-Fetch-Site': 'same-origin',
         Cookie: cookie,
@@ -198,6 +203,11 @@ describe('mark all reminder notifications read', () => {
       },
     });
   }
+
+  const FEED = '/api/v1/reminders/notifications';
+  const MARK_ALL = '/api/v1/reminders/notifications/read';
+  const markAllFor = (cookie: string, queuedFor: string) =>
+    boundRequest('PUT', MARK_ALL, cookie, queuedFor);
 
   test('a request bound to another account leaves both inboxes unread', async () => {
     const member = await seedSharedNotifications();
@@ -209,6 +219,29 @@ describe('mark all reminder notifications read', () => {
     expect(res.status, JSON.stringify(body)).toBe(412);
     expect(body).toMatchObject({ error: { code: 'QUEUED_FOR_OTHER_ACCOUNT' } });
     expect(await unreadIds()).toEqual(everyUnread);
+  });
+
+  test('a feed read bound to another account is refused, so no inbox is shown under its name', async () => {
+    const member = await seedSharedNotifications();
+    const everyUnread = await unreadIds();
+
+    const res = await boundRequest('GET', FEED, member.cookie, ctx.user.id);
+    const body = await json<{ data?: unknown; error?: { code?: string } }>(res);
+
+    expect(res.status, JSON.stringify(body)).toBe(412);
+    expect(body).toMatchObject({ error: { code: 'QUEUED_FOR_OTHER_ACCOUNT' } });
+    expect(body.data).toBeUndefined();
+    expect(await unreadIds()).toEqual(everyUnread);
+  });
+
+  test('a feed read bound to the signed-in account returns only its notifications', async () => {
+    const member = await seedSharedNotifications();
+
+    const res = await boundRequest('GET', FEED, member.cookie, member.id);
+    const body = await json<DataEnvelope<{ id: string }[]>>(res);
+
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.map((row) => row.id).sort()).toEqual(['member-1', 'member-2']);
   });
 
   test('a request bound to the signed-in account marks its own', async () => {
