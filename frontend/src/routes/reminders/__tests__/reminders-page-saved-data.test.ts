@@ -266,6 +266,26 @@ describe('/reminders with saved data', () => {
 		expect(getNotifications).toHaveBeenCalledTimes(3);
 	});
 
+	test('a notice the server left unread after mark-all-read shows unread in the next feed', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		const answer = pendingMarkAll(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		getNotifications.mockResolvedValueOnce([{ ...NOTICE, isRead: true }, NEW_NOTICE]);
+		heard('reminderssynced');
+		await settle();
+		getNotifications.mockResolvedValue([{ ...NOTICE, isRead: true }, NEW_NOTICE]);
+		answer();
+		await settle();
+
+		expect(screen.getByTestId('notification-n1')).not.toHaveTextContent('(unread)');
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		expect(markAllNotificationsRead).toHaveBeenCalledTimes(1);
+		expect(getNotifications).toHaveBeenCalledTimes(3);
+	});
+
 	test('a refresh that lands after mark-all-read with stale unread rows keeps them read', async () => {
 		const stale = [NOTICE, NEW_NOTICE];
 		getNotifications.mockResolvedValue(stale);

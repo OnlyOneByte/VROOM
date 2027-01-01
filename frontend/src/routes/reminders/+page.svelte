@@ -176,8 +176,8 @@
 			await load();
 			return;
 		}
-		for (const n of notifications) readHere[n.id] = true;
-		notifications = notifications.map(n => ({ ...n, isRead: true }));
+		for (const n of unread) readHere[n.id] = true;
+		notifications = notifications.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
 		if (refreshWasInFlight || fetches !== fetchesBefore) await fetchAll().catch(() => undefined);
 	}
 
