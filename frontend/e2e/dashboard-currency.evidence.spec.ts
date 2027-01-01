@@ -410,15 +410,14 @@ for (const theme of ['light', 'dark'] as const) {
 				await capture(page, testInfo, `dashboard-shared-summary-zero-arrived-${label}`);
 			});
 
-			test('with amounts too long for one legend row, the controls and rows keep their place when the shared summary arrives', async ({
+			test('with amounts that wrap the legend, the legend, the controls and the first row keep their place when the shared summary arrives', async ({
 				page
 			}, testInfo) => {
-				test.skip(width !== 375, 'the legend stays on one row only at phone width');
 				await seed(
 					page,
 					SHARED_TRANSIT,
-					() => splitSummary(SHARED_TRANSIT.id, 1_000_000, 'IDR'),
-					splitSummary(OWN_CAMRY.id, 500_000, 'IDR')
+					() => splitSummary(SHARED_TRANSIT.id, 100_000_000, 'IDR'),
+					splitSummary(OWN_CAMRY.id, 50_000_000, 'IDR')
 				);
 				let release = () => {};
 				const held = new Promise<void>(resolve => (release = resolve));
@@ -437,27 +436,38 @@ for (const theme of ['light', 'dark'] as const) {
 				const transit = rows.getByRole('listitem').filter({ hasText: '2021 Ford Transit' });
 				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
 				await expect(hero.getByTestId('dashboard-hero-skeleton')).toBeVisible();
+				const legend = hero
+					.getByRole('list', { includeHidden: true })
+					.filter({ hasText: 'Fuel & charging' });
+				const entryBoxes = () =>
+					legend.getByRole('listitem', { includeHidden: true }).evaluateAll(items =>
+						items.map(item => {
+							const box = item.getBoundingClientRect();
+							return { x: box.x, y: box.y, height: box.height };
+						})
+					);
+				const legendOverflow = () => legend.evaluate(list => list.scrollWidth - list.clientWidth);
 				const fillUp = page.getByRole('button', { name: 'Log fill-up' }).first();
+				const firstRow = rows.getByRole('listitem').first();
 				const controlsBefore = await fillUp.boundingBox();
-				const rowsBefore = await rows.boundingBox();
+				const firstRowBefore = await firstRow.boundingBox();
+				const entriesBefore = await entryBoxes();
+				if (width === 375) expect(await legendOverflow()).toBeLessThanOrEqual(0);
 				await capture(page, testInfo, `dashboard-shared-summary-long-legend-pending-${label}`);
 
 				release();
 
 				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
 				await expect(hero.getByTestId('dashboard-hero-skeleton')).toHaveCount(0);
-				const legend = hero.getByRole('list').filter({ hasText: 'Fuel & charging' });
 				await expect(legend.getByRole('listitem')).toHaveText([
-					/Ownership\s*IDR\s*1,500,000/,
-					/Fuel & charging\s*IDR\s*1,500,000/,
-					/Upkeep\s*IDR\s*1,500,000/
+					/Ownership\s*IDR\s*150,000,000/,
+					/Fuel & charging\s*IDR\s*150,000,000/,
+					/Upkeep\s*IDR\s*150,000,000/
 				]);
-				const entries = await legend
-					.getByRole('listitem')
-					.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
-				expect(new Set(entries).size).toBe(1);
+				expect(await entryBoxes()).toEqual(entriesBefore);
 				expect(await fillUp.boundingBox()).toEqual(controlsBefore);
-				expect(await rows.boundingBox()).toEqual(rowsBefore);
+				expect(await firstRow.boundingBox()).toEqual(firstRowBefore);
+				if (width === 375) expect(await legendOverflow()).toBeLessThanOrEqual(0);
 				await capture(page, testInfo, `dashboard-shared-summary-long-legend-arrived-${label}`);
 
 				const overflow = await page.evaluate(

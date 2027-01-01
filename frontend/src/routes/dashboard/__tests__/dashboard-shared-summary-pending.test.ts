@@ -262,40 +262,63 @@ describe('dashboard with a shared car summary still on its way', () => {
 		expect(within(hero()).getByTestId('dashboard-split-bar')).toBeInTheDocument();
 	});
 
-	test('the pending split holds the settled legend’s entries and line boxes, on one unwrapped row at phone width', async () => {
+	test('the pending split holds the settled legend’s entries, and each amount slot reserves the same width pending and settled', async () => {
 		const held = holdSharedSummary();
 		render(Page);
 		await ownedDataShown();
 		const legendOf = () => within(hero()).getAllByRole('list', { hidden: true }).at(-1)!;
-		const entries = () => [...legendOf().children] as HTMLElement[];
+		const slots = () =>
+			([...legendOf().children] as HTMLElement[]).map(entry => {
+				const amount = entry.lastElementChild as HTMLElement;
+				return {
+					label: entry.firstElementChild?.textContent?.trim(),
+					minWidth: amount.style.minWidth,
+					classes: [...amount.classList]
+				};
+			});
+		const reserved = `${'$999,999,999'.length}ch`;
 
 		expect(within(hero()).getByTestId('dashboard-hero-skeleton')).toHaveAttribute(
 			'aria-hidden',
 			'true'
 		);
-		const pending = entries().map(entry => ({
-			label: entry.firstElementChild?.textContent?.trim(),
-			box: entry.lastElementChild?.className
-		}));
-		expect(pending.map(entry => entry.label)).toEqual(['Ownership', 'Fuel & charging', 'Upkeep']);
-		for (const entry of pending) expect(entry.box).toMatch(/\bh-7\b/);
+		const pending = slots();
+		expect(pending.map(slot => slot.label)).toEqual(['Ownership', 'Fuel & charging', 'Upkeep']);
+		for (const slot of pending) {
+			expect(slot.minWidth).toBe(reserved);
+			expect(slot.classes).toEqual(
+				expect.arrayContaining(['text-xl', 'font-semibold', 'tabular-nums'])
+			);
+		}
 		const pendingClasses = legendOf().className;
 
 		held.resolve(fuel(SHARED.id, 40, 'USD'));
 		await waitFor(() => expect(within(hero()).queryByTestId('dashboard-hero-skeleton')).toBeNull());
 
 		expect(legendOf().className).toBe(pendingClasses);
-		expect(legendOf().classList).not.toContain('flex-wrap');
-		expect(legendOf().classList).toContain('overflow-x-auto');
-		for (const entry of entries()) {
-			expect(entry.lastElementChild?.classList).toContain('leading-7');
-			expect(entry.lastElementChild?.classList).toContain('whitespace-nowrap');
+		expect(legendOf().classList).toContain('flex-wrap');
+		expect(legendOf().classList).not.toContain('overflow-x-auto');
+		const settled = slots();
+		expect(settled.map(slot => slot.label)).toEqual(['Ownership', 'Fuel & charging', 'Upkeep']);
+		for (const slot of settled) {
+			expect(slot.minWidth).toBe(reserved);
+			expect(slot.classes).toEqual(
+				expect.arrayContaining(['text-xl', 'font-semibold', 'tabular-nums'])
+			);
 		}
-		expect(entries().map(entry => entry.firstElementChild?.textContent?.trim())).toEqual([
-			'Ownership',
-			'Fuel & charging',
-			'Upkeep'
-		]);
+	});
+
+	test('without shared cars, the legend reserves no width', async () => {
+		getVehicles.mockImplementation(() => Promise.resolve([OWNED]));
+		holdSharedSummary();
+		render(Page);
+
+		await waitFor(() => expect(within(hero()).getByText('$100.00')).toBeInTheDocument());
+		const legend = within(hero()).getAllByRole('list').at(-1)!;
+		expect(legend.children).toHaveLength(3);
+		for (const entry of legend.children) {
+			expect((entry.lastElementChild as HTMLElement).style.minWidth).toBe('');
+		}
 	});
 
 	test('without shared cars, a period with nothing spent still leaves the split out', async () => {

@@ -58,6 +58,10 @@
 
 	let phrases = $derived(PERIOD_PHRASES[period]);
 	let figuresPending = $derived(isLoading || totalPending);
+	const WIDEST_RESERVED_AMOUNT = 999_999_999;
+	let amountSlot = $derived(
+		reserveSplit ? `${formatCurrency(WIDEST_RESERVED_AMOUNT, currency, 0).length}ch` : undefined
+	);
 	let change = $derived(percentChange(total, previousTotal));
 	let bucketTotal = $derived(COST_BUCKETS.reduce((sum, bucket) => sum + buckets[bucket], 0));
 	type PeriodSelectComponent = typeof import('./PeriodSelect.svelte').default;
@@ -197,15 +201,10 @@
 			data-testid={figuresPending ? 'dashboard-hero-skeleton' : undefined}
 			aria-hidden={figuresPending ? 'true' : undefined}
 		>
-			<ul
-				class="flex justify-between gap-x-6 overflow-x-auto sm:flex-wrap sm:gap-y-3 sm:overflow-visible"
-				role="list"
-			>
+			<ul class="flex flex-wrap justify-between gap-x-6 gap-y-3" role="list">
 				{#each COST_BUCKETS as bucket (bucket)}
-					<li class="flex shrink-0 flex-col gap-1">
-						<span
-							class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"
-						>
+					<li class="flex flex-col gap-1">
+						<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 							<span
 								class="size-2 shrink-0 rounded-full forced-colors:bg-[CanvasText]! forced-colors:forced-color-adjust-none"
 								style:background-color={costBucketColor(bucket)}
@@ -214,10 +213,16 @@
 							{BUCKET_LABELS[bucket]}
 						</span>
 						{#if figuresPending}
-							<span class="flex h-7 items-center"><Skeleton class="h-5 w-16" /></span>
+							<span
+								class="flex h-7 items-center text-xl font-semibold tabular-nums"
+								style:min-width={amountSlot}
+							>
+								<Skeleton class={cn('h-5', amountSlot ? 'w-full' : 'w-16')} />
+							</span>
 						{:else}
 							<span
-								class="text-xl leading-7 font-semibold whitespace-nowrap text-foreground tabular-nums"
+								class="text-xl font-semibold text-foreground tabular-nums"
+								style:min-width={amountSlot}
 							>
 								{formatCurrency(buckets[bucket], currency, 0)}
 							</span>
