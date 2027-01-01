@@ -781,4 +781,13 @@ export class ReminderRepository extends BaseRepository<Reminder, NewReminder> {
       throw new NotFoundError('Notification');
     }
   }
+
+  async markAllNotificationsRead(userId: string): Promise<number> {
+    const marked = await this.db
+      .update(reminderNotifications)
+      .set({ isRead: true, updatedAt: new Date() })
+      .where(and(eq(reminderNotifications.userId, userId), eq(reminderNotifications.isRead, false)))
+      .returning({ id: reminderNotifications.id });
+    return marked.length;
+  }
 }

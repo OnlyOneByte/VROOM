@@ -97,5 +97,9 @@ export const reminderApi = {
 
 	async markNotificationRead(id: string): Promise<ReminderNotification> {
 		return apiClient.put<ReminderNotification>(`/reminders/notifications/${id}/read`);
+	},
+
+	async markAllNotificationsRead(): Promise<{ count: number }> {
+		return apiClient.put<{ count: number }>('/reminders/notifications/read');
 	}
 };

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
 	getNotifications: vi.fn(),
 	trigger: vi.fn(),
 	markNotificationRead: vi.fn(),
+	markAllNotificationsRead: vi.fn(),
 	update: vi.fn(),
 	markServiced: vi.fn(),
 	delete: vi.fn()
@@ -105,7 +106,7 @@ describe('/reminders error copy', () => {
 
 	test('a failed Mark all read says what failed and why', async () => {
 		api.getNotifications.mockResolvedValue([notification('n1'), notification('n2')]);
-		api.markNotificationRead.mockImplementation(failure);
+		api.markAllNotificationsRead.mockImplementation(failure);
 		render(Page);
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));

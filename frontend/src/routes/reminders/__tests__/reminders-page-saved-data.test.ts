@@ -6,17 +6,20 @@ vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
 }));
 
-const { list, getVehicles, getNotifications, markNotificationRead } = vi.hoisted(() => ({
-	list: vi.fn<() => Promise<unknown[]>>(),
-	getVehicles: vi.fn<() => Promise<unknown[]>>(),
-	getNotifications: vi.fn<() => Promise<unknown[]>>(),
-	markNotificationRead: vi.fn<(id: string) => Promise<void>>()
-}));
+const { list, getVehicles, getNotifications, markNotificationRead, markAllNotificationsRead } =
+	vi.hoisted(() => ({
+		list: vi.fn<() => Promise<unknown[]>>(),
+		getVehicles: vi.fn<() => Promise<unknown[]>>(),
+		getNotifications: vi.fn<() => Promise<unknown[]>>(),
+		markNotificationRead: vi.fn<(id: string) => Promise<void>>(),
+		markAllNotificationsRead: vi.fn<() => Promise<{ count: number }>>()
+	}));
 vi.mock('#lib/services/reminder-api.ts', () => ({
 	reminderApi: {
 		list: () => list(),
 		getNotifications: () => getNotifications(),
-		markNotificationRead: (id: string) => markNotificationRead(id)
+		markNotificationRead: (id: string) => markNotificationRead(id),
+		markAllNotificationsRead: () => markAllNotificationsRead()
 	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -57,6 +60,7 @@ beforeEach(() => {
 	getVehicles.mockResolvedValue([VEHICLE]);
 	getNotifications.mockResolvedValue([]);
 	markNotificationRead.mockResolvedValue();
+	markAllNotificationsRead.mockResolvedValue({ count: 0 });
 });
 
 const NOTICE = {
@@ -185,7 +189,9 @@ describe('/reminders with saved data', () => {
 		await settle();
 
 		let answer = () => {};
-		markNotificationRead.mockImplementationOnce(() => new Promise<void>(done => (answer = done)));
+		markAllNotificationsRead.mockImplementationOnce(
+			() => new Promise(done => (answer = () => done({ count: 1 })))
+		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
 		heard('reminderssynced');
 		await settle();
@@ -195,19 +201,18 @@ describe('/reminders with saved data', () => {
 		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
 	});
 
-	test('mark all read that fails for one notification keeps the others read', async () => {
+	test('a mark all read that fails shows every notification as new again', async () => {
 		getNotifications.mockResolvedValue([NOTICE, { ...NOTICE, id: 'n2' }]);
 		render(Page);
 		await settle();
 
-		markNotificationRead.mockImplementation(async id => {
-			if (id === 'n2') throw new Error('down');
-		});
+		markAllNotificationsRead.mockRejectedValueOnce(new Error('down'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
 		await settle();
 
+		expect(screen.getByTestId('notification-n1')).toHaveTextContent('(unread)');
 		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
-		expect(screen.getByTestId('notification-n1')).not.toHaveTextContent('(unread)');
+		expect(markNotificationRead).not.toHaveBeenCalled();
 	});
 
 	test('a live load shows no notice', async () => {

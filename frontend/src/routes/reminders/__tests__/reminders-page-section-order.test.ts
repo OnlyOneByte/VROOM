@@ -11,7 +11,8 @@ vi.mock('#lib/services/reminder-api.ts', () => ({
 	reminderApi: {
 		list: () => Promise.resolve([UPCOMING]),
 		getNotifications: () => notifications(),
-		markNotificationRead: () => Promise.resolve({})
+		markNotificationRead: () => Promise.resolve({}),
+		markAllNotificationsRead: () => Promise.resolve({ count: 1 })
 	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({

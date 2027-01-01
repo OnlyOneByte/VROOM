@@ -159,6 +159,7 @@
     "POST /api/v1/reminders/trigger": { "sqlite": 9, "postgres": 3, "detached": 4 },
     "POST /api/v1/push/subscribe": { "sqlite": 3, "postgres": 3, "detached": 2 },
     "POST /api/v1/calendar/feed": { "sqlite": 5, "postgres": 5, "detached": 2 },
+    "PUT /api/v1/reminders/notifications/read": { "sqlite": 2, "postgres": 2, "detached": 3 },
     "PUT /api/v1/reminders/notifications/:id/read": { "sqlite": 2, "postgres": 2, "detached": 3 },
     "PUT /api/v1/calendar/feed": { "sqlite": 5, "postgres": 5, "detached": 2 },
     "DELETE /api/v1/push/subscribe": { "sqlite": 2, "postgres": 2, "detached": 2 },
