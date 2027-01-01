@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
-import type { drive_v3, sheets_v4 } from 'googleapis';
+import type { drive_v3 } from '@googleapis/drive';
+import type { sheets_v4 } from '@googleapis/sheets';
 import { GoogleDriveService } from '../api/providers/services/google-drive-service';
 import type { GoogleSheetsClients } from '../api/providers/services/google-sheets-service';
 

@@ -1,5 +1,6 @@
 import type { Readable } from 'node:stream';
-import { type drive_v3, google } from 'googleapis';
+import { drive, type drive_v3 } from '@googleapis/drive';
+import { OAuth2Client } from 'google-auth-library';
 import { CONFIG } from '../../../config';
 import { SyncError, SyncErrorCode } from '../../../errors';
 import { OPERATION_TIMEOUTS } from '../../../utils/timeout';
@@ -78,7 +79,7 @@ export class GoogleDriveService {
     driveClient?: drive_v3.Drive,
     uploadEndpoint?: DriveUploadEndpoint
   ) {
-    const oauth2Client = new google.auth.OAuth2(
+    const oauth2Client = new OAuth2Client(
       CONFIG.auth.googleClientId,
       CONFIG.auth.googleClientSecret,
       CONFIG.auth.googleStorageRedirectUri
@@ -96,7 +97,7 @@ export class GoogleDriveService {
     };
     this.drive =
       driveClient ??
-      google.drive({
+      drive({
         version: 'v3',
         auth: oauth2Client,
         timeout: OPERATION_TIMEOUTS.DOWNLOAD,

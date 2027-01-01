@@ -1,5 +1,6 @@
+import { sheets, type sheets_v4 } from '@googleapis/sheets';
 import { and, eq, ne } from 'drizzle-orm';
-import { google, type sheets_v4 } from 'googleapis';
+import { OAuth2Client } from 'google-auth-library';
 import { appContext } from '../../../app-context';
 import { CONFIG } from '../../../config';
 import { userProviders } from '../../../db/schema';
@@ -444,7 +445,7 @@ export class GoogleSheetsService {
       return;
     }
 
-    const oauth2Client = new google.auth.OAuth2(
+    const oauth2Client = new OAuth2Client(
       CONFIG.auth.googleClientId,
       CONFIG.auth.googleClientSecret,
       CONFIG.auth.googleStorageRedirectUri
@@ -454,7 +455,7 @@ export class GoogleSheetsService {
       refresh_token: refreshToken,
     });
 
-    this.sheets = google.sheets({ version: 'v4', auth: oauth2Client });
+    this.sheets = sheets({ version: 'v4', auth: oauth2Client });
     this.driveService = new GoogleDriveService(refreshToken);
   }
 
