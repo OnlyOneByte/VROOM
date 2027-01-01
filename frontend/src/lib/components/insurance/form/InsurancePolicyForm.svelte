@@ -188,19 +188,13 @@
 	async function loadData() {
 		isLoading = true;
 		loadError = null;
+		const policyRequest = isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null;
+		policyRequest?.catch(() => {});
+
 		try {
-			const vehicleRequest = vehicleApi.getVehicles();
-			const policyRequest = Promise.allSettled([
-				isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null
-			]);
-			const loadedVehicles = await vehicleRequest;
-			const [policyResult] = await policyRequest;
-			if (destroyed) return;
-			vehicles = loadedVehicles;
-			if (policyResult.status === 'rejected') throw policyResult.reason;
-			if (policyResult.value) {
-				applyPolicy(policyResult.value);
-				policyLoaded();
+			vehicles = await vehicleApi.getVehicles();
+			if (policyRequest) {
+				await loadPolicy(policyRequest);
 			} else if (restoredDraft) {
 				const known = new Set(vehicles.map(v => v.id));
 				selectedVehicleIds = selectedVehicleIds.filter(id => known.has(id));
@@ -221,20 +215,19 @@
 		}
 	}
 
-	function applyPolicy(loaded: InsurancePolicy) {
-		policy = loaded;
-		company = loaded.company;
-		selectedVehicleIds = [...loaded.vehicleIds];
-		notes = loaded.notes ?? '';
-		isActive = loaded.isActive;
+	async function loadPolicy(request: Promise<InsurancePolicy>) {
+		policy = await request;
+		company = policy.company;
+		selectedVehicleIds = [...policy.vehicleIds];
+		notes = policy.notes ?? '';
+		isActive = policy.isActive;
+		if (!destroyed) policyLoaded();
 	}
 
 	function toggleVehicle(id: string) {
-		if (selectedVehicleIds.includes(id)) {
-			selectedVehicleIds = selectedVehicleIds.filter(v => v !== id);
-		} else {
-			selectedVehicleIds = [...selectedVehicleIds, id];
-		}
+		selectedVehicleIds = selectedVehicleIds.includes(id)
+			? selectedVehicleIds.filter(v => v !== id)
+			: [...selectedVehicleIds, id];
 		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
 		errors.split = undefined;
 	}
@@ -373,10 +366,6 @@
 		}
 	}
 
-	function handleBack() {
-		gotoDynamic(returnTo);
-	}
-
 	let currentTerm = $derived(policy ? getCurrentTerm(policy.terms) : undefined);
 
 	function editCurrentTerm() {
@@ -401,7 +390,7 @@
 				size="icon-lg"
 				class="shrink-0 rounded-full"
 				aria-label="Go back"
-				onclick={handleBack}
+				onclick={() => gotoDynamic(returnTo)}
 			>
 				<ArrowLeft class="size-5" />
 			</Button>
@@ -779,7 +768,7 @@
 						type="button"
 						variant="outline"
 						size="lg"
-						onclick={handleBack}
+						onclick={() => gotoDynamic(returnTo)}
 						disabled={isSubmitting || isDeleting}
 						class="rounded-full"
 					>
