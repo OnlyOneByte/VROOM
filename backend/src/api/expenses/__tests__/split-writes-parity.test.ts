@@ -154,6 +154,7 @@ async function seeded(): Promise<Seeded> {
   await seedCar(ctx, STRANGER_CAR, STRANGER);
   await share(ctx, A, OWNER, VIEWER, 'viewer');
   await share(ctx, B, OWNER, VIEWER, 'viewer');
+  await share(ctx, C, OWNER, VIEWER, 'viewer');
   await share(ctx, STRANGER_CAR, STRANGER, OWNER, 'editor');
   const cookies = {
     owner: (await requestAs(ctx, OWNER)).cookie,
@@ -378,6 +379,22 @@ describe('split writes match dev', () => {
       const orders = await carLockOrders(deleteCall);
       expect(orders.length).toBeGreaterThan(0);
       for (const order of orders) expect(order).toEqual([A, B, C]);
+    },
+    SETUP_TIMEOUT_MS
+  );
+
+  test(
+    'the viewer holds one role on every car of both groups, so a refusal does not hang on row order',
+    async () => {
+      const s = await seeded();
+      const roles = await s.ctx.sql.all<{ vehicle_id: string; role_id: string | null }>(
+        `SELECT DISTINCT e.vehicle_id, ra.role_id FROM expenses e
+         LEFT JOIN role_assignments ra ON ra.scope_id = e.vehicle_id AND ra.user_id = ?
+         WHERE e.group_id IN (?, ?) ORDER BY e.vehicle_id`,
+        [VIEWER, s.editGroup, s.deleteGroup]
+      );
+      expect(roles.map((row) => row.vehicle_id)).toEqual([A, B, C]);
+      expect(new Set(roles.map((row) => row.role_id))).toEqual(new Set([shareRoleId('viewer')]));
     },
     SETUP_TIMEOUT_MS
   );
