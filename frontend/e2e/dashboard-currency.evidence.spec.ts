@@ -304,6 +304,90 @@ for (const theme of ['light', 'dark'] as const) {
 				expect(overflow).toBeLessThanOrEqual(0);
 			});
 
+			test('after a period change the shared row and the total wait for the shared summary of the new period', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, TRANSIT_IN_DOLLARS);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id && params.get('period') === '7d') {
+						await held;
+					}
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+
+				await page.getByRole('combobox', { name: /^Period:/ }).click();
+				await page.getByRole('option', { name: '7 days', exact: true }).click();
+				await expect(page).toHaveURL(/\/dashboard\?period=7d$/);
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(transit).not.toContainText('$40.00');
+				await expect(hero).not.toContainText('$140.00');
+				await expect(hero).toContainText('Loading spending');
+				await capture(page, testInfo, `dashboard-shared-summary-period-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(transit).toContainText('$40.00');
+				await expect(hero.getByText('$140.00', { exact: true })).toBeVisible();
+				await expect(page.getByRole('combobox', { name: /^Period:/ })).toBeEnabled();
+				await capture(page, testInfo, `dashboard-shared-summary-period-arrived-${label}`);
+			});
+
+			test('with nothing spent in the period, the split keeps its place when the shared summary arrives', async ({
+				page
+			}, testInfo) => {
+				await seed(page, SHARED_TRANSIT, () => summary(SHARED_TRANSIT.id, 0, 'USD'), {
+					...summary(OWN_CAMRY.id, 0),
+					currency: 'USD'
+				});
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				const transit = page
+					.getByTestId('vehicle-rows')
+					.getByRole('listitem')
+					.filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toBeVisible();
+				const fillUp = page.getByRole('button', { name: 'Log fill-up' }).first();
+				const before = await fillUp.boundingBox();
+				await capture(page, testInfo, `dashboard-shared-summary-zero-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByTestId('dashboard-split-bar')).toBeAttached();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toHaveCount(0);
+				const after = await fillUp.boundingBox();
+				expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThanOrEqual(1);
+				await capture(page, testInfo, `dashboard-shared-summary-zero-arrived-${label}`);
+			});
+
 			test("when the owned summary's currency differs from the cached setting, the hero total and its split read in the summary's", async ({
 				page
 			}, testInfo) => {

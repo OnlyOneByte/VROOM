@@ -27,6 +27,7 @@
 		isLoading: boolean;
 		isUpdating?: boolean;
 		totalPending?: boolean;
+		reserveSplit?: boolean;
 		onPeriodChange: (_period: TimePeriod) => void;
 		actions?: Snippet;
 	}
@@ -44,6 +45,7 @@
 		isLoading,
 		isUpdating = false,
 		totalPending = false,
+		reserveSplit = false,
 		onPeriodChange,
 		actions
 	}: Props = $props();
@@ -189,18 +191,18 @@
 		</HeroFigure>
 	</div>
 
-	{#if figuresPending || bucketTotal > 0}
+	{#if figuresPending || reserveSplit || bucketTotal > 0}
 		<div>
 			{#if figuresPending}
-				<div class="space-y-2" data-testid="dashboard-hero-skeleton">
-					<Skeleton class="h-2.5 w-full rounded-full" />
-					<div class="grid grid-cols-1 gap-y-1 sm:flex sm:gap-x-4">
-						<Skeleton class="h-4 w-36" />
-						<Skeleton class="h-4 w-36" />
-						<Skeleton class="h-4 w-28" />
+				<div class="space-y-3" data-testid="dashboard-hero-skeleton">
+					<div class="flex justify-between gap-x-6">
+						{#each COST_BUCKETS as bucket (bucket)}
+							<Skeleton class="h-12 w-16" />
+						{/each}
 					</div>
+					<Skeleton class="h-2 w-full rounded-full" />
 				</div>
-			{:else if bucketTotal > 0}
+			{:else}
 				<div class="space-y-3">
 					<ul class="flex flex-wrap justify-between gap-x-6 gap-y-3" role="list">
 						{#each COST_BUCKETS as bucket (bucket)}

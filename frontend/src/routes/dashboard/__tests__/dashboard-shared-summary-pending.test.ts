@@ -93,10 +93,10 @@ interface Held {
 	reject: (error: Error) => void;
 }
 
-function holdSharedSummary(): Held {
+function holdSharedSummary(ownedAmount = 100): Held {
 	const held: Held = { resolve: () => {}, reject: () => {} };
 	getExpenseSummary.mockImplementation(({ vehicleId }: { vehicleId?: string }) => {
-		if (vehicleId !== SHARED.id) return Promise.resolve(fuel(OWNED.id, 100, 'USD'));
+		if (vehicleId !== SHARED.id) return Promise.resolve(fuel(OWNED.id, ownedAmount, 'USD'));
 		return new Promise<ExpenseSummary>((resolve, reject) => {
 			held.resolve = resolve;
 			held.reject = reject;
@@ -244,5 +244,31 @@ describe('dashboard with a shared car summary still on its way', () => {
 			{ period: '30d' },
 			{ vehicleId: SHARED.id, period: '30d' }
 		]);
+	});
+
+	test('the split keeps its space when the shared summary settles with nothing spent in the period', async () => {
+		const held = holdSharedSummary(0);
+		render(Page);
+		await waitFor(() => expect(rowOf('2020 Toyota Camry')).toHaveTextContent('$0.00'));
+		await waitFor(() =>
+			expect(getExpenseSummary).toHaveBeenCalledWith({ vehicleId: SHARED.id, period: '30d' })
+		);
+		expect(within(hero()).getByTestId('dashboard-hero-skeleton')).toBeInTheDocument();
+
+		held.resolve(fuel(SHARED.id, 0, 'USD'));
+
+		await waitFor(() => expect(within(hero()).getByText('$0.00')).toBeInTheDocument());
+		expect(within(hero()).queryByTestId('dashboard-hero-skeleton')).toBeNull();
+		expect(within(hero()).getByTestId('dashboard-split-bar')).toBeInTheDocument();
+	});
+
+	test('without shared cars, a period with nothing spent still leaves the split out', async () => {
+		getVehicles.mockImplementation(() => Promise.resolve([OWNED]));
+		holdSharedSummary(0);
+		render(Page);
+
+		await waitFor(() => expect(within(hero()).getByText('$0.00')).toBeInTheDocument());
+		expect(within(hero()).queryByTestId('dashboard-hero-skeleton')).toBeNull();
+		expect(within(hero()).queryByTestId('dashboard-split-bar')).toBeNull();
 	});
 });
