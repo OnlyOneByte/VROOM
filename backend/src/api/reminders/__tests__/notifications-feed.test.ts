@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { QUEUED_FOR_HEADER } from '../../../middleware/auth';
 import {
   createTestApp,
   type DataEnvelope,
@@ -184,6 +185,40 @@ describe('mark all reminder notifications read', () => {
     const member = await seedSharedNotifications();
 
     expect(await markAll(member.request)).toBe(2);
+    expect(await unreadIds()).toEqual(['owner-1', 'owner-2', 'stranger-1']);
+  });
+
+  async function markAllFor(cookie: string, queuedFor: string): Promise<Response> {
+    return ctx.app.request('/api/v1/reminders/notifications/read', {
+      method: 'PUT',
+      headers: {
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookie,
+        [QUEUED_FOR_HEADER]: queuedFor,
+      },
+    });
+  }
+
+  test('a request bound to another account leaves both inboxes unread', async () => {
+    const member = await seedSharedNotifications();
+    const everyUnread = await unreadIds();
+
+    const res = await markAllFor(member.cookie, ctx.user.id);
+    const body = await json<{ error?: { code?: string } }>(res);
+
+    expect(res.status, JSON.stringify(body)).toBe(412);
+    expect(body).toMatchObject({ error: { code: 'QUEUED_FOR_OTHER_ACCOUNT' } });
+    expect(await unreadIds()).toEqual(everyUnread);
+  });
+
+  test('a request bound to the signed-in account marks its own', async () => {
+    const member = await seedSharedNotifications();
+
+    const res = await markAllFor(member.cookie, member.id);
+    const body = await json<DataEnvelope<{ count: number }>>(res);
+
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.count).toBe(2);
     expect(await unreadIds()).toEqual(['owner-1', 'owner-2', 'stranger-1']);
   });
 

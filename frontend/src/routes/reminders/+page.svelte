@@ -80,16 +80,21 @@
 
 	let fetches = 0;
 	let shown = 0;
+	let fetchesInFlight = 0;
+	let inboxOwner: string | undefined;
 
 	async function fetchAll() {
 		const run = ++fetches;
+		const owner = authStore.user?.id;
+		fetchesInFlight++;
 		const [reminderList, vehicleList, notificationList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
 			reminderApi.getNotifications()
-		]);
+		]).finally(() => fetchesInFlight--);
 		if (run < shown) return;
 		shown = run;
+		inboxOwner = owner;
 		reminders = reminderList;
 		vehicles = vehicleList;
 		notifications = notificationList.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
@@ -150,10 +155,12 @@
 	async function markAllNotificationsRead() {
 		const unread = notifications.filter(n => !n.isRead);
 		if (unread.length === 0) return;
+		const fetchesBefore = fetches;
+		const refreshWasInFlight = fetchesInFlight > 0;
 		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
 		try {
-			await reminderApi.markAllNotificationsRead();
+			await reminderApi.markAllNotificationsRead(inboxOwner);
 		} catch (error) {
 			for (const n of unread) readHere[n.id] = false;
 			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
@@ -161,7 +168,9 @@
 				`Couldn't mark the notifications as read. ${userFacingErrorMessage(error)}`
 			);
 			await load();
+			return;
 		}
+		if (refreshWasInFlight || fetches !== fetchesBefore) await fetchAll().catch(() => undefined);
 	}
 
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";

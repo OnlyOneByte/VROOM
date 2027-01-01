@@ -11,6 +11,7 @@ import { apiClient, type ApiOptions } from './api-client';
 import { fromBackendExpense } from './api-transformer';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
+import { queuedFor } from '#lib/utils/sync/queued-for.ts';
 
 function safeTimeZone(): string | undefined {
 	try {
@@ -99,7 +100,11 @@ export const reminderApi = {
 		return apiClient.put<ReminderNotification>(`/reminders/notifications/${id}/read`);
 	},
 
-	async markAllNotificationsRead(): Promise<{ count: number }> {
-		return apiClient.put<{ count: number }>('/reminders/notifications/read');
+	async markAllNotificationsRead(owner?: string): Promise<{ count: number }> {
+		return apiClient.put<{ count: number }>(
+			'/reminders/notifications/read',
+			undefined,
+			queuedFor(owner)
+		);
 	}
 };

@@ -32,6 +32,13 @@ make 100 requests and 100 or more DB round trips.
    `+page.svelte` marks every shown notification read optimistically. On error it sets them all
    back to unread, shows the same message as dev ("Couldn't mark the notifications as read. …"),
    and reloads the feed, as dev does.
+6. **Bound to the shown inbox**: the page remembers which account its feed was loaded for and
+   sends it as `X-Queued-For`. The existing session check (`backend/src/middleware/auth.ts`)
+   refuses the write with 412 when the cookie now belongs to another account, so neither inbox
+   changes, and the page rolls back with the same message.
+7. **Overlapping refresh**: if a feed refresh was in flight at the click or started before the
+   write answered, the page fetches the feed once more after the write succeeds, so rows that
+   refresh brought in show as read. With no overlap the click makes exactly one request.
 
 ## Tests
 - `backend/src/api/reminders/__tests__/notifications-feed.test.ts` runs on SQLite and, through

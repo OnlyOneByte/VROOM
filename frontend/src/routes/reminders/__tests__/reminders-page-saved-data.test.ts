@@ -12,14 +12,14 @@ const { list, getVehicles, getNotifications, markNotificationRead, markAllNotifi
 		getVehicles: vi.fn<() => Promise<unknown[]>>(),
 		getNotifications: vi.fn<() => Promise<unknown[]>>(),
 		markNotificationRead: vi.fn<(id: string) => Promise<void>>(),
-		markAllNotificationsRead: vi.fn<() => Promise<{ count: number }>>()
+		markAllNotificationsRead: vi.fn<(owner?: string) => Promise<{ count: number }>>()
 	}));
 vi.mock('#lib/services/reminder-api.ts', () => ({
 	reminderApi: {
 		list: () => list(),
 		getNotifications: () => getNotifications(),
 		markNotificationRead: (id: string) => markNotificationRead(id),
-		markAllNotificationsRead: () => markAllNotificationsRead()
+		markAllNotificationsRead: (owner?: string) => markAllNotificationsRead(owner)
 	}
 }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -199,6 +199,70 @@ describe('/reminders with saved data', () => {
 		await settle();
 
 		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+	});
+
+	const NEW_NOTICE = { ...NOTICE, id: 'n2' };
+
+	function pendingMarkAll(count: number) {
+		let answer = () => {};
+		markAllNotificationsRead.mockImplementationOnce(
+			() => new Promise(done => (answer = () => done({ count })))
+		);
+		return () => answer();
+	}
+
+	async function expectEveryNotificationRead() {
+		expect(screen.getByTestId('notification-n1')).not.toHaveTextContent('(unread)');
+		expect(screen.getByTestId('notification-n2')).not.toHaveTextContent('(unread)');
+		expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+		expect(markAllNotificationsRead).toHaveBeenCalledTimes(1);
+	}
+
+	test('a refresh in flight at mark-all-read that brings a new notice shows it read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		let deliver = (_rows: unknown[]) => {};
+		getNotifications.mockImplementationOnce(() => new Promise(done => (deliver = done)));
+		heard('reminderssynced');
+		await settle();
+		const answer = pendingMarkAll(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		deliver([NOTICE, NEW_NOTICE]);
+		await settle();
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		getNotifications.mockResolvedValue([
+			{ ...NOTICE, isRead: true },
+			{ ...NEW_NOTICE, isRead: true }
+		]);
+		answer();
+		await settle();
+
+		await expectEveryNotificationRead();
+		expect(getNotifications).toHaveBeenCalledTimes(3);
+	});
+
+	test('a refresh started during mark-all-read that brings a new notice shows it read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		const answer = pendingMarkAll(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		getNotifications.mockResolvedValueOnce([NOTICE, NEW_NOTICE]);
+		heard('reminderssynced');
+		await settle();
+		expect(screen.getByTestId('notification-n2')).toHaveTextContent('(unread)');
+		getNotifications.mockResolvedValue([
+			{ ...NOTICE, isRead: true },
+			{ ...NEW_NOTICE, isRead: true }
+		]);
+		answer();
+		await settle();
+
+		await expectEveryNotificationRead();
+		expect(getNotifications).toHaveBeenCalledTimes(3);
 	});
 
 	test('a mark all read that fails shows every notification as new again', async () => {

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
+import {
+	ApiError,
+	SERVER_FAILURE_MESSAGE,
+	userFacingErrorMessage
+} from '#lib/utils/error-handling.ts';
 
 vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 	default: () => {}
@@ -8,11 +12,12 @@ vi.mock('#lib/components/reminders/MaterializedExpensesDialog.svelte', () => ({
 
 const api = vi.hoisted(() => ({
 	get: vi.fn<(path: string) => Promise<unknown>>(),
-	put: vi.fn<(path: string) => Promise<unknown>>(),
+	put: vi.fn<(path: string, body?: unknown, options?: unknown) => Promise<unknown>>(),
 	post: vi.fn(),
 	delete: vi.fn()
 }));
 const showError = vi.hoisted(() => vi.fn());
+const auth = vi.hoisted(() => ({ user: { id: 'user-a' } as { id: string } | null }));
 
 vi.mock('#lib/services/api-client.ts', () => ({ apiClient: api }));
 vi.mock('#lib/services/vehicle-api.ts', () => ({
@@ -21,6 +26,7 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 vi.mock('#lib/stores/app.svelte.ts', () => ({
 	appStore: { addNotification: vi.fn(), showError }
 }));
+vi.mock('#lib/stores/auth.svelte.ts', () => ({ authStore: auth }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const Page = (await import('../+page.svelte')).default;
@@ -34,11 +40,20 @@ const NOTICES = Array.from({ length: UNREAD_COUNT }, (_, i) => ({
 	dueDate: null,
 	dueOdometer: 1000 + i
 }));
+const NOTICE_IDS = NOTICES.map(n => n.id);
+const BOUND_TO_USER_A = { headers: { 'X-Queued-For': 'user-a' } };
 
 const unreadShown = () => screen.queryAllByText('(unread)').length;
+const shownIds = () =>
+	screen
+		.getAllByTestId(/^notification-/)
+		.map(row => row.getAttribute('data-testid')?.replace('notification-', ''));
+const notificationReads = () =>
+	api.get.mock.calls.filter(([path]) => path.startsWith('/reminders/notifications')).length;
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	auth.user = { id: 'user-a' };
 	api.get.mockImplementation(async path =>
 		path.startsWith('/reminders/notifications') ? NOTICES : []
 	);
@@ -52,7 +67,64 @@ describe('/reminders Mark all read', () => {
 
 		await waitFor(() => expect(unreadShown()).toBe(0));
 		expect(api.put).toHaveBeenCalledTimes(1);
-		expect(api.put).toHaveBeenCalledWith('/reminders/notifications/read');
+		expect(api.put).toHaveBeenCalledWith(
+			'/reminders/notifications/read',
+			undefined,
+			BOUND_TO_USER_A
+		);
+		expect(notificationReads()).toBe(1);
+	});
+
+	test(`keeps all ${UNREAD_COUNT} notifications on screen and clears each unread marker`, async () => {
+		render(Page);
+		const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+		expect(shownIds()).toEqual(NOTICE_IDS);
+		for (const id of NOTICE_IDS)
+			expect(screen.getByTestId(`notification-${id}`)).toHaveTextContent('(unread)');
+
+		await fireEvent.click(markAll);
+
+		await waitFor(() => expect(unreadShown()).toBe(0));
+		expect(shownIds()).toEqual(NOTICE_IDS);
+		for (const id of NOTICE_IDS) {
+			expect(screen.getByTestId(`notification-${id}`)).not.toHaveTextContent('(unread)');
+		}
+	});
+
+	test('binds the request to the account whose inbox was loaded, not a later sign-in', async () => {
+		render(Page);
+		const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+		auth.user = { id: 'user-b' };
+
+		await fireEvent.click(markAll);
+
+		await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+		expect(api.put).toHaveBeenCalledWith(
+			'/reminders/notifications/read',
+			undefined,
+			BOUND_TO_USER_A
+		);
+	});
+
+	test('a refusal for another account leaves every notification unread and says why', async () => {
+		const refusal = new ApiError(
+			'These changes were saved for a different account. Sign in to that account to send them.',
+			412,
+			undefined,
+			'QUEUED_FOR_OTHER_ACCOUNT'
+		);
+		api.put.mockRejectedValue(refusal);
+		render(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+
+		await waitFor(() =>
+			expect(showError).toHaveBeenCalledWith(
+				`Couldn't mark the notifications as read. ${userFacingErrorMessage(refusal)}`
+			)
+		);
+		await waitFor(() => expect(unreadShown()).toBe(UNREAD_COUNT));
+		expect(shownIds()).toEqual(NOTICE_IDS);
+		expect(api.put).toHaveBeenCalledTimes(1);
 	});
 
 	test('a failed request leaves every notification unread and says why', async () => {
