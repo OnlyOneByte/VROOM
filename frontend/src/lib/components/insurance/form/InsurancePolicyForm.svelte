@@ -187,9 +187,15 @@
 		isLoading = true;
 		loadError = null;
 		try {
-			vehicles = await vehicleApi.getVehicles();
-			if (isEditMode && policyId) {
-				await loadPolicy();
+			const [vehicleResult, policyResult] = await Promise.allSettled([
+				vehicleApi.getVehicles(),
+				isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null
+			]);
+			if (vehicleResult.status === 'rejected') throw vehicleResult.reason;
+			vehicles = vehicleResult.value;
+			if (policyResult.status === 'rejected') throw policyResult.reason;
+			if (policyResult.value) {
+				applyPolicy(policyResult.value);
 				policyLoaded();
 			} else if (restoredDraft) {
 				const known = new Set(vehicles.map(v => v.id));
@@ -210,12 +216,12 @@
 		}
 	}
 
-	async function loadPolicy() {
-		policy = await insuranceApi.getPolicy(policyId!);
-		company = policy.company;
-		selectedVehicleIds = [...policy.vehicleIds];
-		notes = policy.notes ?? '';
-		isActive = policy.isActive;
+	function applyPolicy(loaded: InsurancePolicy) {
+		policy = loaded;
+		company = loaded.company;
+		selectedVehicleIds = [...loaded.vehicleIds];
+		notes = loaded.notes ?? '';
+		isActive = loaded.isActive;
 	}
 
 	function toggleVehicle(id: string) {
