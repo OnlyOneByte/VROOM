@@ -1442,7 +1442,8 @@ const RUNTIME_MODULES_RUN = /^RUN (bun scripts\/runtime-modules\.ts (?:.*\\\n)*.
 const STAGED_MODULES_COPY = /^COPY --from=builder (\S+)\/node_modules \.\/node_modules$/m;
 const UNBUNDLED_ROOTS = ['tesseract.js', '@tesseract.js-data/eng'];
 const BUNDLED_DEPENDENCIES = [
-  'googleapis',
+  '@googleapis/drive',
+  '@googleapis/sheets',
   'google-auth-library',
   '@aws-sdk/client-s3',
   'csv-parse',

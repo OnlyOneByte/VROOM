@@ -10,8 +10,8 @@ function refreshScript(serviceModule: string): string {
         headers: { 'content-type': 'application/json' },
       });
     await import(${JSON.stringify(serviceModule)});
-    const { google } = await import('googleapis');
-    const client = new google.auth.OAuth2('cid', 'cs', 'http://localhost/callback');
+    const { OAuth2Client } = await import('google-auth-library');
+    const client = new OAuth2Client('cid', 'cs', 'http://localhost/callback');
     client.setCredentials({ refresh_token: 'r1' });
     const { token } = await client.getAccessToken();
     console.log(token === ${JSON.stringify(logSentinel)} ? 'refreshed' : 'no-token');

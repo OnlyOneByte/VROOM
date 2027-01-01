@@ -331,6 +331,29 @@ describe('/reminders with saved data', () => {
 		expect(screen.getByTestId('notification-n3')).not.toHaveTextContent('(unread)');
 	});
 
+	test('a feed still loading after its refresh failed at mark-all-read shows its notices read', async () => {
+		getNotifications.mockResolvedValue([NOTICE]);
+		render(Page);
+		await settle();
+
+		let deliver = (_rows: unknown[]) => {};
+		getNotifications.mockImplementationOnce(() => new Promise(done => (deliver = done)));
+		getVehicles.mockRejectedValueOnce(new ApiError('down', 503));
+		heard('reminderssynced');
+		await settle();
+		getNotifications.mockResolvedValue([
+			{ ...NOTICE, isRead: true },
+			{ ...NEW_NOTICE, isRead: true }
+		]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+		await settle();
+		deliver([NOTICE, NEW_NOTICE]);
+		await settle();
+
+		await expectEveryNotificationRead();
+		expect(getNotifications).toHaveBeenCalledTimes(3);
+	});
+
 	test('a mark all read that fails shows every notification as new again', async () => {
 		getNotifications.mockResolvedValue([NOTICE, { ...NOTICE, id: 'n2' }]);
 		render(Page);

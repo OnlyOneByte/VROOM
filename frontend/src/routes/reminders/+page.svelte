@@ -81,7 +81,7 @@
 	let fetches = 0;
 	let shown = 0;
 	let feedShown = 0;
-	let fetchesInFlight = 0;
+	let feedsInFlight = 0;
 	let feedOwner: string | undefined;
 
 	function showFeed(run: number, owner: string | undefined, feed: ReminderNotification[]) {
@@ -95,12 +95,15 @@
 	async function fetchAll() {
 		const run = ++fetches;
 		const owner = authStore.user?.id;
-		fetchesInFlight++;
+		feedsInFlight++;
 		const [reminderList, vehicleList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
-			reminderApi.getNotifications(undefined, owner).then(feed => showFeed(run, owner, feed))
-		]).finally(() => fetchesInFlight--);
+			reminderApi
+				.getNotifications(undefined, owner)
+				.then(feed => showFeed(run, owner, feed))
+				.finally(() => feedsInFlight--)
+		]);
 		if (run < shown) return;
 		shown = run;
 		reminders = reminderList;
@@ -162,7 +165,7 @@
 		const unread = notifications.filter(n => !n.isRead);
 		if (unread.length === 0) return;
 		const fetchesBefore = fetches;
-		const refreshWasInFlight = fetchesInFlight > 0;
+		const refreshWasInFlight = feedsInFlight > 0;
 		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
 		try {

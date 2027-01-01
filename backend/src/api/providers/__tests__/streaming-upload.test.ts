@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { drive_v3 } from 'googleapis';
+import type { drive_v3 } from '@googleapis/drive';
 import { SyncErrorCode } from '../../../errors';
 import { startFakeWebDav } from '../../../test-helpers/fake-webdav-server';
 import { ALLOW_PRIVATE, outboundResolver, urlForAddress } from '../../../utils/outbound-url';
