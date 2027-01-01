@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { Expense, UserSettingsResponse, Vehicle } from '#lib/types/index.ts';
 import type { settingsApi } from '#lib/services/settings-api.ts';
 import type { vehicleApi } from '#lib/services/vehicle-api.ts';
@@ -155,7 +155,7 @@ afterEach(async () => {
 });
 
 function settingsNotLoaded() {
-	vi.spyOn(settingsStore, 'settings', 'get').mockReturnValue(null);
+	settingsStore.reset();
 }
 
 function settingsLoaded() {
@@ -278,14 +278,71 @@ describe('the expense form opening reads', () => {
 		expect(screen.queryByTestId('expense-load-error')).toBeNull();
 	});
 
-	test('a settings read that fails keeps the fallback units, as before, so the form still opens offline', async () => {
+	test('a settings read that fails online shows a load error, offers no save, and Retry opens the form', async () => {
 		settingsNotLoaded();
 		getSettings.mockRejectedValue(new ApiError('Internal server error', 500));
 		getVehicles.mockResolvedValue([CAMRY]);
 		render(ExpenseForm, { props: { expenseId: 'e1' } });
 
+		const card = await screen.findByTestId('settings-load-error');
+		expect(within(card).getByText("Couldn't load this page")).toBeTruthy();
+		saveUnavailable();
+		expect(updateExpense).not.toHaveBeenCalled();
+
+		getSettings.mockResolvedValue(LOADED_SETTINGS);
+		await fireEvent.click(within(card).getByRole('button', { name: 'Retry' }));
+
 		await vi.waitFor(() => expect(amountField().value).toBe('79.99'));
-		expect(settingsStore.error).not.toBeNull();
-		expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+		expect(screen.queryByTestId('settings-load-error')).toBeNull();
+	});
+
+	test('a settings read that cannot reach the server keeps the fallback units, as before, so the form still opens offline', async () => {
+		settingsNotLoaded();
+		onlineStatus.current = false;
+		getSettings.mockRejectedValue(new TypeError('Failed to fetch'));
+		getVehicles.mockResolvedValue([CAMRY]);
+		render(ExpenseForm, { props: { expenseId: 'e1' } });
+
+		await vi.waitFor(() => expect(amountField().value).toBe('79.99'));
+		expect(screen.queryByTestId('settings-load-error')).toBeNull();
+	});
+
+	test('an expense read that failed offline asks again once the connection is back before the vehicles arrive', async () => {
+		settingsLoaded();
+		onlineStatus.current = false;
+		const vehicles = deferred<Vehicle[]>();
+		getVehicles.mockImplementation(() => vehicles.promise);
+		getExpense.mockRejectedValueOnce(
+			new TypeError('NetworkError when attempting to fetch resource.')
+		);
+		render(ExpenseForm, { props: { expenseId: 'e1' } });
+
+		await vi.waitFor(() => expect(getExpense).toHaveBeenCalledTimes(1));
+		await new Promise(resolve => setTimeout(resolve, 0));
+		onlineStatus.current = true;
+		vehicles.resolve([CAMRY]);
+
+		await vi.waitFor(() => expect(amountField().value).toBe('79.99'));
+		expect(getExpense).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('expense-load-error')).toBeNull();
+	});
+
+	test('a vehicle read that failed offline asks again once the connection is back before settings arrive', async () => {
+		settingsNotLoaded();
+		onlineStatus.current = false;
+		getVehicles.mockRejectedValueOnce(
+			new TypeError('NetworkError when attempting to fetch resource.')
+		);
+		getVehicles.mockResolvedValue([CAMRY]);
+		render(ExpenseForm, { props: { expenseId: 'e1' } });
+
+		await vi.waitFor(() => expect(getVehicles).toHaveBeenCalledTimes(1));
+		await new Promise(resolve => setTimeout(resolve, 0));
+		onlineStatus.current = true;
+		pendingSettings.resolve(LOADED_SETTINGS);
+
+		await vi.waitFor(() => expect(amountField().value).toBe('79.99'));
+		expect(getVehicles).toHaveBeenCalledTimes(2);
+		expect(screen.queryByTestId('vehicles-load-error')).toBeNull();
 	});
 });

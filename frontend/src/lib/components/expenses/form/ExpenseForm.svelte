@@ -8,6 +8,7 @@
 	import { settingsStore } from '#lib/stores/settings.svelte.ts';
 	import { onlineStatus } from '#lib/stores/offline.svelte.ts';
 	import { formatDateWith } from '#lib/utils/formatters.ts';
+	import { ApiError, userFacingErrorMessage } from '#lib/utils/error-handling.ts';
 	import { LoaderCircle } from '@lucide/svelte';
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
@@ -98,6 +99,18 @@
 	);
 
 	let vehiclesLoaded = $state(false);
+	let settingsError = $state<string | null>(null);
+	const settingsMissing = $derived(settingsError !== null && !settingsStore.settings);
+
+	async function readSettings(): Promise<unknown> {
+		await settingsStore.load();
+		return settingsStore.settings ? null : settingsStore.loadFailure;
+	}
+
+	async function reloadSettings() {
+		const failure = await readSettings();
+		if (failure) settingsError = userFacingErrorMessage(failure);
+	}
 	const needsVehicle = $derived(
 		vehiclesLoaded && form.vehicles.length === 0 && !form.isEditMode && !form.queuedExpense
 	);
@@ -139,10 +152,12 @@
 	});
 
 	onMount(async () => {
-		const settingsReady = settingsStore.settings ? null : settingsStore.load();
+		const settingsReady = settingsStore.settings ? null : readSettings();
 		const vehiclesRead = readVehicles();
 		const expenseRead = form.isEditMode && expenseId ? readExpense(form) : null;
-		await settingsReady;
+		const settingsFailure = await settingsReady;
+		if (settingsFailure instanceof ApiError)
+			settingsError = userFacingErrorMessage(settingsFailure);
 		await loadVehicles(form, vehiclesRead);
 		vehiclesLoaded = true;
 
@@ -365,6 +380,16 @@
 		</div>
 	{:else if !vehiclesLoaded}
 		<ExpenseFormSkeleton quick={!queuedExpenseId} header={createHeader} />
+	{:else if settingsMissing}
+		<div class="space-y-6">
+			<ExpenseFormHeader title={plainTitle} onBack={handleBack} />
+			<LoadErrorCard
+				data-testid="settings-load-error"
+				title={m.layout_page_failed()}
+				message={settingsError ?? ''}
+				onRetry={() => retry(reloadSettings)}
+			/>
+		</div>
 	{:else if form.expenseError}
 		<div class="space-y-6">
 			<ExpenseFormHeader title={m.expf_edit_expense()} onBack={handleBack} />
