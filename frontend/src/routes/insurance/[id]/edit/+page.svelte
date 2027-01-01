@@ -11,4 +11,6 @@
 	<meta name="description" content="Edit insurance policy details" />
 </svelte:head>
 
-<InsurancePolicyForm {policyId} {returnTo} />
+{#key policyId}
+	<InsurancePolicyForm {policyId} {returnTo} />
+{/key}

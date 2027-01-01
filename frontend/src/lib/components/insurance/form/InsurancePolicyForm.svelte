@@ -9,7 +9,7 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -181,16 +181,20 @@
 			})
 		: () => {};
 
+	let destroyed = false;
+	onDestroy(() => (destroyed = true));
 	onMount(loadData);
 
 	async function loadData() {
 		isLoading = true;
 		loadError = null;
+		const policyRequest = isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null;
+		policyRequest?.catch(() => {});
+
 		try {
 			vehicles = await vehicleApi.getVehicles();
-			if (isEditMode && policyId) {
-				await loadPolicy();
-				policyLoaded();
+			if (policyRequest) {
+				await loadPolicy(policyRequest);
 			} else if (restoredDraft) {
 				const known = new Set(vehicles.map(v => v.id));
 				selectedVehicleIds = selectedVehicleIds.filter(id => known.has(id));
@@ -198,6 +202,7 @@
 				selectedVehicleIds = [preselectedVehicleId];
 			}
 		} catch (err) {
+			if (destroyed) return;
 			if (import.meta.env.DEV) console.error('Failed to load data:', err);
 			if (isEditMode && err instanceof ApiError && err.statusCode === 404) {
 				appStore.showError('That policy no longer exists.');
@@ -210,20 +215,19 @@
 		}
 	}
 
-	async function loadPolicy() {
-		policy = await insuranceApi.getPolicy(policyId!);
+	async function loadPolicy(request: Promise<InsurancePolicy>) {
+		policy = await request;
 		company = policy.company;
 		selectedVehicleIds = [...policy.vehicleIds];
 		notes = policy.notes ?? '';
 		isActive = policy.isActive;
+		if (!destroyed) policyLoaded();
 	}
 
 	function toggleVehicle(id: string) {
-		if (selectedVehicleIds.includes(id)) {
-			selectedVehicleIds = selectedVehicleIds.filter(v => v !== id);
-		} else {
-			selectedVehicleIds = [...selectedVehicleIds, id];
-		}
+		selectedVehicleIds = selectedVehicleIds.includes(id)
+			? selectedVehicleIds.filter(v => v !== id)
+			: [...selectedVehicleIds, id];
 		splitAllocations = resetSplitAllocations(splitMethod, selectedVehicleIds);
 		errors.split = undefined;
 	}
@@ -362,10 +366,6 @@
 		}
 	}
 
-	function handleBack() {
-		gotoDynamic(returnTo);
-	}
-
 	let currentTerm = $derived(policy ? getCurrentTerm(policy.terms) : undefined);
 
 	function editCurrentTerm() {
@@ -390,7 +390,7 @@
 				size="icon-lg"
 				class="shrink-0 rounded-full"
 				aria-label="Go back"
-				onclick={handleBack}
+				onclick={() => gotoDynamic(returnTo)}
 			>
 				<ArrowLeft class="size-5" />
 			</Button>
@@ -768,7 +768,7 @@
 						type="button"
 						variant="outline"
 						size="lg"
-						onclick={handleBack}
+						onclick={() => gotoDynamic(returnTo)}
 						disabled={isSubmitting || isDeleting}
 						class="rounded-full"
 					>
