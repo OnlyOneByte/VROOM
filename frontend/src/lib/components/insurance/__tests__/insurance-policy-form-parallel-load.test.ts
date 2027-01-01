@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import type { InsurancePolicy, Vehicle } from '#lib/types/index.ts';
+import type { InsurancePolicy, UpdatePolicyRequest, Vehicle } from '#lib/types/index.ts';
 import { VEHICLES, makePolicy, settle } from './insurance-fixtures.ts';
 import { ApiError, SERVER_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 import { authStore } from '#lib/stores/auth.svelte.ts';
 import { BACK_DRAFTS_KEY } from '#lib/utils/offline-owner.ts';
+import { fakeEditPage } from './fake-edit-page.svelte.ts';
 
 type Snapshot = { id: string; capture: () => string | null };
 
@@ -38,8 +39,20 @@ vi.mock('#lib/services/vehicle-api.ts', () => ({
 }));
 
 const getPolicy = vi.fn<(id: string) => Promise<InsurancePolicy>>();
+const updatePolicy = vi.fn<(id: string, data: UpdatePolicyRequest) => Promise<InsurancePolicy>>();
+const deletePolicy = vi.fn<(id: string) => Promise<void>>();
 vi.mock('#lib/services/insurance-api.ts', () => ({
-	insuranceApi: { getPolicy: (id: string) => getPolicy(id) }
+	insuranceApi: {
+		getPolicy: (id: string) => getPolicy(id),
+		updatePolicy: (id: string, data: UpdatePolicyRequest) => updatePolicy(id, data),
+		deletePolicy: (id: string) => deletePolicy(id)
+	}
+}));
+
+vi.mock('$app/state', () => ({
+	get page() {
+		return fakeEditPage;
+	}
 }));
 
 vi.mock('#lib/components/common/date-picker.svelte', async () => ({
@@ -47,6 +60,8 @@ vi.mock('#lib/components/common/date-picker.svelte', async () => ({
 }));
 
 const InsurancePolicyForm = (await import('../form/InsurancePolicyForm.svelte')).default;
+const EditPolicyPage = (await import('../../../../routes/insurance/[id]/edit/+page.svelte'))
+	.default;
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -70,6 +85,10 @@ function leaveWithEditDraft(): EditDraft {
 	const drafts = JSON.parse(sessionStorage.getItem(BACK_DRAFTS_KEY) || '{}');
 	const [, json] = drafts[key] as [string, string];
 	return JSON.parse(json) as EditDraft;
+}
+
+function showPolicy(id: string) {
+	fakeEditPage.params = { id };
 }
 
 async function editCompany(value: string) {
@@ -107,6 +126,9 @@ beforeEach(() => {
 		updatedAt: '2026-01-01T00:00:00Z'
 	});
 	getPolicy.mockResolvedValue(existing);
+	updatePolicy.mockResolvedValue(existing);
+	deletePolicy.mockResolvedValue();
+	showPolicy('p1');
 });
 
 afterEach(() => {
@@ -206,43 +228,72 @@ describe('InsurancePolicyForm edit mode loads the policy and vehicles together',
 	});
 });
 
-describe('InsurancePolicyForm edit mode keeps to the policy in the URL', () => {
-	test('a policy ID that changes mid-load fills the form with the current policy', async () => {
-		const vehicles = deferred<Vehicle[]>();
-		getVehicles.mockReturnValueOnce(vehicles.promise).mockResolvedValue(VEHICLES);
-		getPolicy.mockImplementation(id => Promise.resolve(id === 'p2' ? other : existing));
-		const { rerender } = render(InsurancePolicyForm, { props: { policyId: 'p1' } });
+describe('the edit policy page keeps to the policy in the URL', () => {
+	test("a switch to another policy mid-load saves that policy and ignores the first one's late reply", async () => {
+		const first = deferred<InsurancePolicy>();
+		getVehicles.mockResolvedValue(VEHICLES);
+		getPolicy.mockImplementation(id => (id === 'p2' ? Promise.resolve(other) : first.promise));
+		render(EditPolicyPage);
 		await settle();
+		expect(getPolicy).toHaveBeenCalledWith('p1');
 
-		await rerender({ policyId: 'p2' });
-		vehicles.resolve(VEHICLES);
+		showPolicy('p2');
 		await settle();
-
 		expect(getPolicy).toHaveBeenLastCalledWith('p2');
+		expect(document.getElementById('company')).toHaveValue('Beacon Insurance');
+
+		first.resolve(existing);
+		await settle();
 		expect(document.getElementById('company')).toHaveValue('Beacon Insurance');
 		expect(document.getElementById('notes')).toHaveValue('Second policy');
 
-		await editCompany('Beacon Insurance Co');
-		const draft = leaveWithEditDraft();
-		expect(draft.version).toBe('p2@2025-04-01T00:00:00.000Z');
-		expect(draft.value.selectedVehicleIds).toEqual(['v1']);
+		await fireEvent.click(screen.getByRole('button', { name: /Update policy/ }));
+		await settle();
+		expect(updatePolicy).toHaveBeenCalledTimes(1);
+		expect(updatePolicy).toHaveBeenCalledWith('p2', {
+			company: 'Beacon Insurance',
+			notes: 'Second policy',
+			isActive: true
+		});
 	});
 
-	test("a stale policy's 404 neither reports nor redirects", async () => {
-		const vehicles = deferred<Vehicle[]>();
-		getVehicles.mockReturnValueOnce(vehicles.promise).mockResolvedValue(VEHICLES);
-		getPolicy.mockImplementation(id =>
-			id === 'p2' ? Promise.resolve(other) : Promise.reject(new ApiError('Policy not found', 404))
-		);
-		const { rerender } = render(InsurancePolicyForm, { props: { policyId: 'p1' } });
+	test('a missing first policy that answers after the switch neither reports nor redirects', async () => {
+		const first = deferred<InsurancePolicy>();
+		getVehicles.mockResolvedValue(VEHICLES);
+		getPolicy.mockImplementation(id => (id === 'p2' ? Promise.resolve(other) : first.promise));
+		render(EditPolicyPage);
 		await settle();
 
-		await rerender({ policyId: 'p2' });
-		vehicles.resolve(VEHICLES);
+		showPolicy('p2');
+		await settle();
+		first.reject(new ApiError('Policy not found', 404));
 		await settle();
 
 		expect(showError).not.toHaveBeenCalled();
 		expect(gotoDynamic).not.toHaveBeenCalled();
 		expect(document.getElementById('company')).toHaveValue('Beacon Insurance');
+	});
+
+	test('a switch after the first policy loaded updates and deletes only the policy in the URL', async () => {
+		getVehicles.mockResolvedValue(VEHICLES);
+		getPolicy.mockImplementation(id => Promise.resolve(id === 'p2' ? other : existing));
+		render(EditPolicyPage);
+		await settle();
+		expect(document.getElementById('company')).toHaveValue('Acme Mutual');
+
+		showPolicy('p2');
+		await settle();
+		expect(document.getElementById('company')).toHaveValue('Beacon Insurance');
+
+		await fireEvent.click(screen.getByRole('button', { name: /Update policy/ }));
+		await settle();
+		expect(updatePolicy).toHaveBeenCalledWith('p2', expect.anything());
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Delete$/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Delete policy/ }));
+		await settle();
+		expect(deletePolicy).toHaveBeenCalledWith('p2');
+		expect(updatePolicy).not.toHaveBeenCalledWith('p1', expect.anything());
+		expect(deletePolicy).not.toHaveBeenCalledWith('p1');
 	});
 });

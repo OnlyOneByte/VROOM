@@ -9,7 +9,7 @@
 	import NoVehiclesEmptyState from '#lib/components/common/NoVehiclesEmptyState.svelte';
 	import LoadErrorCard from '#lib/components/common/LoadErrorCard.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { keepDraftOnBack, keepEditDraftOnBack } from '#lib/utils/back-draft.svelte.ts';
 	import { trackPendingSave } from '#lib/utils/pending-saves.ts';
 	import { appStore } from '#lib/stores/app.svelte.ts';
@@ -181,19 +181,22 @@
 			})
 		: () => {};
 
+	let destroyed = false;
+	onDestroy(() => (destroyed = true));
 	onMount(loadData);
 
-	async function loadData(): Promise<void> {
+	async function loadData() {
 		isLoading = true;
 		loadError = null;
-		const requestedId = policyId;
-		const policyRequest = Promise.allSettled([
-			requestedId ? insuranceApi.getPolicy(requestedId) : null
-		]);
 		try {
-			vehicles = await vehicleApi.getVehicles();
+			const vehicleRequest = vehicleApi.getVehicles();
+			const policyRequest = Promise.allSettled([
+				isEditMode && policyId ? insuranceApi.getPolicy(policyId) : null
+			]);
+			const loadedVehicles = await vehicleRequest;
 			const [policyResult] = await policyRequest;
-			if (policyId !== requestedId) return await loadData();
+			if (destroyed) return;
+			vehicles = loadedVehicles;
 			if (policyResult.status === 'rejected') throw policyResult.reason;
 			if (policyResult.value) {
 				applyPolicy(policyResult.value);
@@ -205,6 +208,7 @@
 				selectedVehicleIds = [preselectedVehicleId];
 			}
 		} catch (err) {
+			if (destroyed) return;
 			if (import.meta.env.DEV) console.error('Failed to load data:', err);
 			if (isEditMode && err instanceof ApiError && err.statusCode === 404) {
 				appStore.showError('That policy no longer exists.');
