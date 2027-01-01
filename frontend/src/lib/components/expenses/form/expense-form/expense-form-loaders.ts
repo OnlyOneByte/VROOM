@@ -69,10 +69,36 @@ function useVehicles(state: ExpenseFormState, all: Vehicle[]): void {
 	}
 }
 
-export async function loadVehicles(state: ExpenseFormState): Promise<void> {
+type Settled<T> = { value: T } | { error: unknown; offline: boolean };
+type Read<T> = Promise<Settled<T>>;
+
+function settle<T>(request: Promise<T>): Read<T> {
+	return request.then(
+		value => ({ value }),
+		(error: unknown) => ({ error, offline: !onlineStatus.current })
+	);
+}
+
+async function stillCurrent<T>(read: Read<T>, again: () => Read<T>): Read<T> {
+	const result = await read;
+	const reconnected = 'error' in result && result.offline && onlineStatus.current;
+	return reconnected ? again() : result;
+}
+
+export type VehiclesRead = Read<Vehicle[]>;
+
+export function readVehicles(): VehiclesRead {
+	return settle(vehicleApi.getVehicles({ includeShared: true }));
+}
+
+export async function loadVehicles(
+	state: ExpenseFormState,
+	read: VehiclesRead = readVehicles()
+): Promise<void> {
 	try {
-		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
-		useVehicles(state, vehicles);
+		const result = await stillCurrent(read, readVehicles);
+		if ('error' in result) throw result.error;
+		useVehicles(state, result.value);
 	} catch (error) {
 		const cached = loadCachedVehicles();
 		if (!onlineStatus.current && cached.some(logsExpensesOn)) {
@@ -161,23 +187,33 @@ function reportExpenseLoadFailure(
 	logLoadFailure(error, `Couldn't load this ${label}`);
 }
 
-export async function loadExpense(state: ExpenseFormState): Promise<void> {
-	const { expenseId } = state.ctx;
+export type ExpenseRead = Read<Expense>;
+
+export function readExpense(state: ExpenseFormState): ExpenseRead {
+	const requestedFor = seenAccount();
+	return settle(
+		expenseApi.getExpense(state.ctx.expenseId!).then(fetched => {
+			rememberSeenExpenses([fetched], requestedFor);
+			return fetched;
+		})
+	);
+}
+
+function expenseFrom(state: ExpenseFormState, result: Settled<Expense>): Expense {
+	if ('value' in result) return result.value;
+	const seen = onlineStatus.current ? undefined : seenExpense(state.ctx.expenseId!);
+	if (!seen) throw result.error;
+	return seen;
+}
+
+export async function loadExpense(
+	state: ExpenseFormState,
+	read: ExpenseRead = readExpense(state)
+): Promise<void> {
 	state.isLoading = true;
 	state.expenseError = null;
-	const requestedFor = seenAccount();
 	try {
-		const loaded = await expenseApi.getExpense(expenseId!).then(
-			fetched => {
-				rememberSeenExpenses([fetched], requestedFor);
-				return fetched;
-			},
-			(error: unknown) => {
-				const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
-				if (!seen) throw error;
-				return seen;
-			}
-		);
+		const loaded = expenseFrom(state, await stillCurrent(read, () => readExpense(state)));
 		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');

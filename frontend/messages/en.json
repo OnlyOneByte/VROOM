@@ -266,6 +266,7 @@
 	"expf_insurance_failed": "Couldn't open this insurance expense",
 	"expf_check_connection": "Check your connection and try again.",
 	"expf_vehicles_failed": "Couldn't load your vehicles",
+	"expf_settings_failed": "Couldn't load your settings",
 	"expf_no_vehicles_body": "Every expense belongs to a vehicle. Add one, then log what you spend on it.",
 	"expf_read_only": "You can see this expense, but not edit it.",
 	"expf_queued_failed": "This entry couldn't sync.",

@@ -168,6 +168,9 @@ function createSettingsStore() {
 		get isLoading() {
 			return isLoading;
 		},
+		get loadFailure(): unknown {
+			return loadFailure;
+		},
 		get error() {
 			return error;
 		},
