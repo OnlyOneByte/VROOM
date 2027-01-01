@@ -353,7 +353,7 @@ jobs:
             echo "frontend=true" >> "$GITHUB_OUTPUT"
           fi
           # The images are otherwise built only on main, so a broken Dockerfile would surface there.
-          if echo "$files" | grep -qE '^((backend|frontend)/(Dockerfile|\.dockerignore|package(-lock)?\.json|bun\.lock|\.npmrc)|\.github/workflows/ci-cd\.yml)$'; then
+          if echo "$files" | grep -qE '^((backend|frontend)/(Dockerfile|\.dockerignore|package(-lock)?\.json|bun\.lock|\.npmrc)|backend/scripts/runtime-modules\.ts|\.github/workflows/ci-cd\.yml)$'; then
             echo "images=true" >> "$GITHUB_OUTPUT"
           else
             echo "images=false" >> "$GITHUB_OUTPUT"
@@ -970,6 +970,32 @@ jobs:
           tags: vroom-${{ matrix.image }}:check
           cache-from: type=gha,scope=${{ matrix.image }}-amd64
 
+      - name: Check out the base commit
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: Build the base commit's image
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./base/backend
+          file: ./base/backend/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: vroom-backend:base
+          cache-from: type=gha,scope=backend-amd64
+
+      - name: Compare the image size with the base commit
+        if: matrix.image == 'backend' && github.event_name == 'pull_request'
+        run: |
+          base=$(docker image inspect -f '{{.Size}}' vroom-backend:base)
+          head=$(docker image inspect -f '{{.Size}}' vroom-backend:check)
+          echo "Backend image size (linux/amd64): base $base bytes, this change $head bytes, difference $((head - base)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Check runtime image permissions
         env:
           REF: vroom-${{ matrix.image }}:check
@@ -1088,6 +1114,30 @@ jobs:
           image-ref: vroom-${{ matrix.image }}:check
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+
+      - name: List fixable high and critical findings in the bundled backend dependencies
+        if: matrix.image == 'backend'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ./backend
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          list-all-pkgs: true
+          format: json
+          output: backend-dependencies.json
+          exit-code: '0'
+          skip-setup-trivy: true
+
+      - name: Check the dependency scan read the backend lockfile
+        if: matrix.image == 'backend'
+        run: |
+          if ! jq -e '[.Results[]? | select(.Target | endswith("bun.lock")) | .Packages[]?] | length > 0' backend-dependencies.json > /dev/null; then
+            echo "::error::Trivy inventoried no packages from backend/bun.lock, so nothing scans the dependencies dist/ bundles"
+            exit 1
+          fi
+          jq -r '.Results[]? | select(.Target | endswith("bun.lock")) | .Vulnerabilities[]? | "\(.Severity) \(.PkgName) \(.InstalledVersion): \(.VulnerabilityID), fixed in \(.FixedVersion)"' backend-dependencies.json
 
   build-images:
     name: Build ${{ matrix.image }} image (${{ matrix.platform }})
@@ -1265,6 +1315,30 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           skip-setup-trivy: true
+
+      - name: Fail on fixable critical issues in the bundled backend dependencies
+        if: matrix.image == 'backend'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: ./backend
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          list-all-pkgs: true
+          format: json
+          output: backend-dependencies.json
+          exit-code: '1'
+          skip-setup-trivy: true
+
+      - name: Check the dependency scan read the backend lockfile
+        if: matrix.image == 'backend'
+        run: |
+          if ! jq -e '[.Results[]? | select(.Target | endswith("bun.lock")) | .Packages[]?] | length > 0' backend-dependencies.json > /dev/null; then
+            echo "::error::Trivy inventoried no packages from backend/bun.lock, so nothing scans the dependencies dist/ bundles"
+            exit 1
+          fi
+          jq -r '.Results[]? | select(.Target | endswith("bun.lock")) | .Vulnerabilities[]? | "\(.Severity) \(.PkgName) \(.InstalledVersion): \(.VulnerabilityID), fixed in \(.FixedVersion)"' backend-dependencies.json
 
       - name: Record the digest
         env:
