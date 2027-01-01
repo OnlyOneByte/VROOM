@@ -8,6 +8,8 @@
         "@aws-sdk/client-s3": "^3.1197.0",
         "@aws-sdk/s3-request-presigner": "^3.1197.0",
         "@casl/ability": "^7.1.4",
+        "@googleapis/drive": "latest",
+        "@googleapis/sheets": "latest",
         "@hono/zod-validator": "^0.9.2",
         "@oslojs/encoding": "1.1.0",
         "@paralleldrive/cuid2": "^3.3.0",
@@ -20,7 +22,6 @@
         "fflate": "0.8.4",
         "google-auth-library": "^11.0.0",
         "google-logging-utils": "2.4.0",
-        "googleapis": "^191.0.0",
         "hono": "^5.0.5",
         "tesseract.js": "^7.0.0",
         "web-push": "^4.0.0",
@@ -35,6 +36,7 @@
         "bun-types": "^1.5.0",
         "drizzle-kit": "^0.31.11",
         "fast-check": "^4.11.0",
+        "googleapis": "^191.0.0",
         "typescript": "^7.1.2",
         "yaml": "^2.9.1",
       },
@@ -166,6 +168,10 @@
     "@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.25.12", "", { "os": "win32", "cpu": "ia32" }, "sha512-HkqnmmBoCbCwxUKKNPBixiWDGCpQGVsrQfJoVGYLPT41XWF8lHuE5N6WhVia2n4o5QK5M4tYr21827fNhi4byQ=="],
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="],
+
+    "@googleapis/drive": ["@googleapis/drive@28.0.0", "", { "dependencies": { "googleapis-common": "^9.0.0" } }, "sha512-GoQ153rwqsGl6Xc3mqxARVKgJmSusC+AfZdnyasRdjADsvjK6VvEuHHT9uQ/uQxVvlyxk5d4yQ+r+oT4GMBc4A=="],
+
+    "@googleapis/sheets": ["@googleapis/sheets@18.3.0", "", { "dependencies": { "googleapis-common": "^9.0.0" } }, "sha512-4Yj2MSnUPzPbAXIZeH6T9ULaMGkNs1T9RMziHOZIEJFEcop397tkmqzSuIcsX/2LHMk8nSj7xt1Drp/psq8Omw=="],
 
     "@hono/zod-validator": ["@hono/zod-validator@0.9.3", "", { "peerDependencies": { "hono": ">=4.11.2", "zod": "^3.25.0 || ^4.0.0" } }, "sha512-QSFMEU++rM9Y8RYI1KWR7kvHEgC/uIRHsVDYijJ8I1VIyCz9H4nv/x6gC05WhYJeJ5340cgbS9HqD/cpxBv13Q=="],
 
