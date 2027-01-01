@@ -205,6 +205,7 @@ export const ROUTE_PERMISSIONS: Record<string, RouteRule> = {
   'POST /api/v1/reminders/trigger': 'vehicle.reminder.write',
   'GET /api/v1/reminders/recurring-cost': 'vehicle.reminder.read',
   'GET /api/v1/reminders/notifications': 'vehicle.reminder.read',
+  'PUT /api/v1/reminders/notifications/read': 'vehicle.reminder.write',
   'PUT /api/v1/reminders/notifications/:id/read': 'vehicle.reminder.write',
   'POST /api/v1/reminders/:id/mark-serviced': 'vehicle.reminder.write',
   'GET /api/v1/reminders/:id/expenses': 'vehicle.reminder.read',

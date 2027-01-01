@@ -11,6 +11,8 @@ import { apiClient, type ApiOptions } from './api-client';
 import { fromBackendExpense } from './api-transformer';
 import { buildQueryString } from './api-utils';
 import { userTimeZone } from './analytics-api';
+import { queuedFor } from '#lib/utils/sync/queued-for.ts';
+import { UNEXPECTED_FAILURE_MESSAGE } from '#lib/utils/error-handling.ts';
 
 function safeTimeZone(): string | undefined {
 	try {
@@ -90,12 +92,24 @@ export const reminderApi = {
 		return apiClient.get<RecurringCostSummary>('/reminders/recurring-cost');
 	},
 
-	async getNotifications(unreadOnly?: boolean): Promise<ReminderNotification[]> {
+	async getNotifications(unreadOnly?: boolean, owner?: string): Promise<ReminderNotification[]> {
 		const query = unreadOnly ? '?unreadOnly=true' : '';
-		return apiClient.get<ReminderNotification[]>(`/reminders/notifications${query}`);
+		return apiClient.get<ReminderNotification[]>(
+			`/reminders/notifications${query}`,
+			queuedFor(owner)
+		);
 	},
 
 	async markNotificationRead(id: string): Promise<ReminderNotification> {
 		return apiClient.put<ReminderNotification>(`/reminders/notifications/${id}/read`);
+	},
+
+	async markAllNotificationsRead(owner: string | undefined): Promise<{ count: number }> {
+		if (!owner) throw new Error(UNEXPECTED_FAILURE_MESSAGE);
+		return apiClient.put<{ count: number }>(
+			'/reminders/notifications/read',
+			undefined,
+			queuedFor(owner)
+		);
 	}
 };

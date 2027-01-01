@@ -80,20 +80,34 @@
 
 	let fetches = 0;
 	let shown = 0;
+	let feedShown = 0;
+	let feedsInFlight = 0;
+	let feedOwner: string | undefined;
+
+	function showFeed(run: number, owner: string | undefined, feed: ReminderNotification[]) {
+		if (run < feedShown) return;
+		feedShown = run;
+		feedOwner = owner;
+		notifications = feed.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
+		notificationsFirst = notifications.some(n => !n.isRead);
+	}
 
 	async function fetchAll() {
 		const run = ++fetches;
-		const [reminderList, vehicleList, notificationList] = await Promise.all([
+		const owner = authStore.user?.id;
+		feedsInFlight++;
+		const [reminderList, vehicleList] = await Promise.all([
 			reminderApi.list(),
 			vehicleApi.getVehicles(),
-			reminderApi.getNotifications()
+			reminderApi
+				.getNotifications(undefined, owner)
+				.then(feed => showFeed(run, owner, feed))
+				.finally(() => feedsInFlight--)
 		]);
 		if (run < shown) return;
 		shown = run;
 		reminders = reminderList;
 		vehicles = vehicleList;
-		notifications = notificationList.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
-		notificationsFirst = notifications.some(n => !n.isRead);
 	}
 
 	const readHere: Record<string, boolean> = {};
@@ -150,19 +164,24 @@
 	async function markAllNotificationsRead() {
 		const unread = notifications.filter(n => !n.isRead);
 		if (unread.length === 0) return;
+		const fetchesBefore = fetches;
+		const refreshWasInFlight = feedsInFlight > 0;
 		for (const n of unread) readHere[n.id] = true;
 		notifications = notifications.map(n => ({ ...n, isRead: true }));
-		const results = await Promise.allSettled(
-			unread.map(n => reminderApi.markNotificationRead(n.id))
-		);
-		const failed = results.findLast(result => result.status === 'rejected');
-		if (!failed) return;
-		unread.forEach((n, i) => (readHere[n.id] = results[i]?.status === 'fulfilled'));
-		if (import.meta.env.DEV) console.error('Failed to mark all read:', failed.reason);
-		appStore.showError(
-			`Couldn't mark the notifications as read. ${userFacingErrorMessage(failed.reason)}`
-		);
-		await load();
+		try {
+			await reminderApi.markAllNotificationsRead(feedOwner);
+		} catch (error) {
+			for (const n of unread) readHere[n.id] = false;
+			if (import.meta.env.DEV) console.error('Failed to mark all read:', error);
+			appStore.showError(
+				`Couldn't mark the notifications as read. ${userFacingErrorMessage(error)}`
+			);
+			await load();
+			return;
+		}
+		for (const n of unread) readHere[n.id] = true;
+		notifications = notifications.map(n => (readHere[n.id] ? { ...n, isRead: true } : n));
+		if (refreshWasInFlight || fetches !== fetchesBefore) await fetchAll().catch(() => undefined);
 	}
 
 	const DEVICE_FULL = "Couldn't save this on the device. Try again when you're online.";

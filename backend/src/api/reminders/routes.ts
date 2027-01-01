@@ -447,6 +447,11 @@ async function readableReminderName(c: Context, row: NotificationFeedRow): Promi
   return reminder.name;
 }
 
+routes.put('/notifications/read', authorize(ownAccount), async (c) => {
+  const count = await repos().reminders.markAllNotificationsRead(c.get('user').id);
+  return c.json({ success: true, data: { count } });
+});
+
 routes.put(
   '/notifications/:id/read',
   zValidator('param', commonSchemas.idParam),
