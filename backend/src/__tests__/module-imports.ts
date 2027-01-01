@@ -10,10 +10,12 @@ import {
   isImportDeclaration,
   isImportTypeNode,
   isLiteralTypeNode,
+  isMetaProperty,
   isModuleDeclaration,
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
   isParenthesizedExpression,
+  isPropertyAccessExpression,
   isSatisfiesExpression,
   isStringLiteral,
   isTypeAssertion,
@@ -22,6 +24,9 @@ import { API } from 'typescript/async';
 import { createFileSystem } from 'typescript/fs';
 
 export const SRC_ROOT = join(import.meta.dir, '..');
+export const BACKEND_ROOT = join(SRC_ROOT, '..');
+
+const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage']);
 
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const PARSE_ROOT = '/import-guard/';
@@ -51,9 +56,22 @@ function stringValue(wrapped: Node | undefined): string | undefined {
   return undefined;
 }
 
-function loadsModule(callee: Node): boolean {
+function isRequireMethod(node: Node): boolean {
+  if (!isPropertyAccessExpression(node) || node.name.text !== 'require') return false;
+  const owner = node.expression;
   return (
-    callee.kind === SyntaxKind.ImportKeyword || (isIdentifier(callee) && callee.text === 'require')
+    (isIdentifier(owner) && owner.text === 'module') ||
+    (isMetaProperty(owner) && owner.keywordToken === SyntaxKind.ImportKeyword)
+  );
+}
+
+function loadsModule(wrappedCallee: Node): boolean {
+  const callee = withoutWrappers(wrappedCallee);
+  if (!callee) return false;
+  return (
+    callee.kind === SyntaxKind.ImportKeyword ||
+    (isIdentifier(callee) && callee.text === 'require') ||
+    isRequireMethod(callee)
   );
 }
 
@@ -110,7 +128,7 @@ function everySource(dir: string = SRC_ROOT): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) {
-      if (entry !== 'node_modules') out.push(...everySource(full));
+      if (!SKIPPED_DIRS.has(entry)) out.push(...everySource(full));
     } else if (SOURCE_FILE.test(entry)) {
       out.push(full);
     }
@@ -118,8 +136,8 @@ function everySource(dir: string = SRC_ROOT): string[] {
   return out;
 }
 
-export function liveSourceTexts(): Record<string, string> {
+export function liveSourceTexts(root: string = SRC_ROOT): Record<string, string> {
   return Object.fromEntries(
-    everySource().map((file) => [relative(SRC_ROOT, file), readFileSync(file, 'utf-8')])
+    everySource(root).map((file) => [relative(root, file), readFileSync(file, 'utf-8')])
   );
 }
