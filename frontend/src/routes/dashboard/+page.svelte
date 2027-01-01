@@ -524,7 +524,7 @@
 {#snippet vehiclesSection()}
 	<VehicleRowsCard
 		rows={vehicleRows}
-		pendingSpend={pendingShared}
+		pendingSpend={spendPending}
 		periodLabel={PERIOD_PHRASES[period].chip}
 		{distanceLabel}
 		{explainNoPerDistance}
@@ -681,7 +681,7 @@
 		<NeedsAttentionCard items={attention} showAll />
 		<VehicleRowsCard
 			rows={vehicleRows}
-			pendingSpend={pendingShared}
+			pendingSpend={spendPending}
 			periodLabel={PERIOD_PHRASES[period].chip}
 			{distanceLabel}
 			{explainNoPerDistance}

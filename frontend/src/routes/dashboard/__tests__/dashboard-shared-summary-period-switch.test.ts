@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { tick } from 'svelte';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import type { ExpenseSummary, Vehicle } from '#lib/types/index.ts';
 import type { TimePeriod } from '#lib/constants/time-periods.ts';
@@ -180,6 +181,76 @@ describe('switching period with a shared car', () => {
 			{ vehicleId: SHARED.id, period: '7d' }
 		]);
 	});
+
+	test('with both new-period summaries held, the shared row and the total wait from the moment the period changes', async () => {
+		const api = summaries();
+		render(Page);
+		await settledOn(140);
+		expect(transit()).toHaveTextContent('$40.00');
+		api.hold('owned:7d');
+		api.hold('v2:7d');
+
+		changePeriod('7d');
+		await tick();
+
+		expect(heroProps['period']).toBe('7d');
+		expect(transitPending()).not.toBeNull();
+		expect(transit()).not.toHaveTextContent('$40.00');
+		expect(heroProps['totalPending']).toBe(true);
+		expect(camry()).toHaveTextContent('$100.00');
+
+		await api.reply('owned:7d', fuel(OWNED.id, 20));
+		await waitFor(() => expect(camry()).toHaveTextContent('$20.00'));
+		expect(transitPending()).not.toBeNull();
+		expect(transit()).not.toHaveTextContent('$40.00');
+		expect(heroProps['totalPending']).toBe(true);
+
+		await api.reply('v2:7d', fuel(SHARED.id, 5));
+		await settledOn(25);
+		expect(transit()).toHaveTextContent('$5.00');
+	});
+
+	test.each([
+		['before', ['v2:30d', 'owned:7d']],
+		['after', ['owned:7d', 'v2:30d']]
+	])(
+		'an old-period shared answer that lands %s the new owned summary never shows under the new period',
+		async (_when, order) => {
+			const api = summaries();
+			api.hold('v2:30d');
+			api.hold('owned:7d');
+			api.hold('v2:7d');
+			render(Page);
+			await waitFor(() => expect(camry()).toHaveTextContent('$100.00'));
+			expect(transitPending()).not.toBeNull();
+
+			changePeriod('7d');
+			await tick();
+			expect(heroProps['period']).toBe('7d');
+
+			for (const key of order) {
+				await api.reply(
+					key,
+					key === 'v2:30d' ? fuel(SHARED.id, 40) : fuel(OWNED.id, OWNED_SPEND['7d'])
+				);
+				await tick();
+				expect(transitPending()).not.toBeNull();
+				expect(transit()).not.toHaveTextContent('$40.00');
+				expect(heroProps['totalPending']).toBe(true);
+			}
+			await waitFor(() => expect(camry()).toHaveTextContent('$20.00'));
+			await new Promise(resolve => setTimeout(resolve, 50));
+			expect(transitPending()).not.toBeNull();
+			expect(transit()).not.toHaveTextContent('$40.00');
+			expect(heroProps['totalPending']).toBe(true);
+
+			await api.reply('v2:7d', fuel(SHARED.id, 5));
+			await settledOn(25);
+			expect(heroProps['period']).toBe('7d');
+			expect(transit()).toHaveTextContent('$5.00');
+			expect(transit()).not.toHaveTextContent('$40.00');
+		}
+	);
 
 	test('a choice from a picker opened before a refresh’s shared fill settles once both summaries arrive', async () => {
 		getVehicles.mockImplementation(() => Promise.resolve([OWNED]));

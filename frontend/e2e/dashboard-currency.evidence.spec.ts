@@ -83,6 +83,28 @@ function summary(vehicleId: string, amount: number, currency?: string) {
 	};
 }
 
+function splitSummary(vehicleId: string, each: number, currency: string) {
+	return {
+		currency,
+		totalAmount: 3 * each,
+		expenseCount: 3,
+		monthlyAverage: 3 * each,
+		recentAmount: 3 * each,
+		categoryBreakdown: [
+			{ category: 'financial', amount: each, count: 1 },
+			{ category: 'fuel', amount: each, count: 1 },
+			{ category: 'maintenance', amount: each, count: 1 }
+		],
+		monthlyTrend: [],
+		costBuckets: {
+			ownershipTotal: each,
+			runningTotal: 2 * each,
+			previous: null,
+			byVehicle: [{ vehicleId, ownershipTotal: each, runningTotal: 2 * each, previous: null }]
+		}
+	};
+}
+
 const EMPTY_QUERY = {
 	metric: 'cost',
 	unit: 'USD',
@@ -386,6 +408,62 @@ for (const theme of ['light', 'dark'] as const) {
 				const after = await fillUp.boundingBox();
 				expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThanOrEqual(1);
 				await capture(page, testInfo, `dashboard-shared-summary-zero-arrived-${label}`);
+			});
+
+			test('with amounts too long for one legend row, the controls and rows keep their place when the shared summary arrives', async ({
+				page
+			}, testInfo) => {
+				test.skip(width !== 375, 'the legend stays on one row only at phone width');
+				await seed(
+					page,
+					SHARED_TRANSIT,
+					() => splitSummary(SHARED_TRANSIT.id, 1_000_000, 'IDR'),
+					splitSummary(OWN_CAMRY.id, 500_000, 'IDR')
+				);
+				let release = () => {};
+				const held = new Promise<void>(resolve => (release = resolve));
+				await page.route('**/api/v1/expenses/summary**', async route => {
+					const params = new URL(route.request().url()).searchParams;
+					if (params.get('vehicleId') === SHARED_TRANSIT.id) await held;
+					return route.fallback();
+				});
+				await page.goto('/dashboard');
+				const html = page.locator('html');
+				if (theme === 'dark') await expect(html).toHaveClass(/\bdark\b/);
+				else await expect(html).not.toHaveClass(/\bdark\b/);
+
+				const hero = page.getByTestId('dashboard-hero');
+				const rows = page.getByTestId('vehicle-rows');
+				const transit = rows.getByRole('listitem').filter({ hasText: '2021 Ford Transit' });
+				await expect(transit.getByTestId('vehicle-spend-pending')).toBeVisible();
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toBeVisible();
+				const fillUp = page.getByRole('button', { name: 'Log fill-up' }).first();
+				const controlsBefore = await fillUp.boundingBox();
+				const rowsBefore = await rows.boundingBox();
+				await capture(page, testInfo, `dashboard-shared-summary-long-legend-pending-${label}`);
+
+				release();
+
+				await expect(transit.getByTestId('vehicle-spend-pending')).toHaveCount(0);
+				await expect(hero.getByTestId('dashboard-hero-skeleton')).toHaveCount(0);
+				const legend = hero.getByRole('list').filter({ hasText: 'Fuel & charging' });
+				await expect(legend.getByRole('listitem')).toHaveText([
+					/Ownership\s*IDR\s*1,500,000/,
+					/Fuel & charging\s*IDR\s*1,500,000/,
+					/Upkeep\s*IDR\s*1,500,000/
+				]);
+				const entries = await legend
+					.getByRole('listitem')
+					.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+				expect(new Set(entries).size).toBe(1);
+				expect(await fillUp.boundingBox()).toEqual(controlsBefore);
+				expect(await rows.boundingBox()).toEqual(rowsBefore);
+				await capture(page, testInfo, `dashboard-shared-summary-long-legend-arrived-${label}`);
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				expect(overflow).toBeLessThanOrEqual(0);
 			});
 
 			test("when the owned summary's currency differs from the cached setting, the hero total and its split read in the summary's", async ({
