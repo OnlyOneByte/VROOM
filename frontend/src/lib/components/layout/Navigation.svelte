@@ -105,13 +105,25 @@
 	onMount(() => {
 		checkInstalled();
 		const stopAutoSync = startAutoSync();
-		const interval = setInterval(() => {
+		const pollSyncStatus = () => {
 			if (onlineStatus.current) fetchLastSyncTime();
-		}, 30000);
+		};
+		let interval: ReturnType<typeof setInterval> | undefined;
+		const schedulePoll = () => {
+			clearInterval(interval);
+			if (!document.hidden) interval = setInterval(pollSyncStatus, 30000);
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) pollSyncStatus();
+			schedulePoll();
+		};
+		schedulePoll();
+		document.addEventListener('visibilitychange', onVisibilityChange);
 
 		return () => {
 			stopAutoSync();
 			clearInterval(interval);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
 		};
 	});
 
@@ -223,8 +235,8 @@
 			<span class="hidden lg:inline" aria-hidden="true">{syncStatusInfo.text}</span>
 		</button>
 		{#if overlays}
-			{#await overlays then { NavPopover }}
-				<NavPopover
+			{#await overlays then overlay}
+				<overlay.NavPopover
 					bind:open={syncOpen}
 					trigger={syncTrigger}
 					title={m.nav_sync_status()}
@@ -244,7 +256,7 @@
 							onRetry={() => location.reload()}
 						/>
 					{/await}
-				</NavPopover>
+				</overlay.NavPopover>
 			{:catch}{/await}
 		{/if}
 	</div>
@@ -309,8 +321,8 @@
 					<ChevronDown class="h-4 w-4" aria-hidden="true" />
 				</button>
 				{#if overlays}
-					{#await overlays then { NavPopover, SignOutButton, InstallAppButton }}
-						<NavPopover
+					{#await overlays then overlay}
+						<overlay.NavPopover
 							bind:open={moreOpen}
 							trigger={moreTrigger}
 							title={m.nav_more()}
@@ -330,7 +342,7 @@
 													: 'text-muted-foreground hover:bg-sunk hover:text-foreground'
 											)}
 											aria-current={isActive(item.href) ? 'page' : undefined}
-											onclick={() => (moreOpen = false)}
+											onclick={closeMenu}
 										>
 											<IconComponent class="h-5 w-5" aria-hidden="true" />
 											{item.name}
@@ -339,18 +351,18 @@
 								{/each}
 								{#if !appInstalled}
 									<li>
-										<InstallAppButton onclose={closeMenu} oninstalled={markInstalled} />
+										<overlay.InstallAppButton onclose={closeMenu} oninstalled={markInstalled} />
 									</li>
 								{/if}
 							</ul>
 							<div class="mt-1 border-t border-border pt-1">
-								<SignOutButton
+								<overlay.SignOutButton
 									class="flex w-full items-center gap-3 rounded-[var(--r-md)] px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-sunk hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									{demo}
 									onclose={closeMenu}
 								/>
 							</div>
-						</NavPopover>
+						</overlay.NavPopover>
 					{:catch}{/await}
 				{/if}
 			</div>
@@ -449,8 +461,8 @@
 	{/if}
 
 	{#if overlays}
-		{#await overlays then { NavSheet, SignOutButton, InstallAppButton }}
-			<NavSheet bind:open={moreOpen}>
+		{#await overlays then overlay}
+			<overlay.NavSheet bind:open={moreOpen}>
 				<ul class="overflow-y-auto">
 					{#each sheetItems as item (item.href)}
 						{@const IconComponent = item.icon}
@@ -459,7 +471,7 @@
 								href={resolve(item.href)}
 								class="flex min-h-12 items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								aria-current={isActive(item.href) ? 'page' : undefined}
-								onclick={() => (moreOpen = false)}
+								onclick={closeMenu}
 							>
 								<IconComponent class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
 								<span class="flex-1">{item.name}</span>
@@ -469,18 +481,18 @@
 					{/each}
 					{#if !appInstalled}
 						<li class="border-b border-border">
-							<InstallAppButton sheet onclose={closeMenu} oninstalled={markInstalled} />
+							<overlay.InstallAppButton sheet onclose={closeMenu} oninstalled={markInstalled} />
 						</li>
 					{/if}
 					<li>
-						<SignOutButton
+						<overlay.SignOutButton
 							class="flex min-h-12 w-full items-center gap-3 rounded-md px-1 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							{demo}
 							onclose={closeMenu}
 						/>
 					</li>
 				</ul>
-			</NavSheet>
+			</overlay.NavSheet>
 		{:catch}{/await}
 	{/if}
 {/if}
