@@ -1,18 +1,26 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, render, screen } from '@testing-library/svelte';
+import type { AccountSyncStatus } from '#lib/types/index.ts';
 import { fetchLastSyncTime } from '#lib/utils/sync/sync-loader.ts';
+import { backupEnabled, providerNeedsAttention } from '#lib/utils/sync/sync-state.svelte.ts';
+
+const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 
 vi.mock('$app/state', () => ({
 	get page() {
 		return { url: new URL('http://localhost/dashboard') };
 	}
 }));
+vi.mock('#lib/services/api-client.ts', () => ({ apiClient: { get } }));
 vi.mock('#lib/utils/sync/sync-loader.ts', () => ({
 	fetchLastSyncTime: vi.fn(),
 	startAutoSync: () => () => {}
 }));
 
 const Navigation = (await import('../Navigation.svelte')).default;
+const realLoader = await vi.importActual<typeof import('#lib/utils/sync/sync-loader.ts')>(
+	'#lib/utils/sync/sync-loader.ts'
+);
 
 const POLL_MS = 30_000;
 const TEN_MINUTES = 10 * 60_000;
@@ -130,5 +138,103 @@ describe('Navigation sync status poll', () => {
 		vi.advanceTimersByTime(TEN_MINUTES);
 		expect(fetchStatus).not.toHaveBeenCalled();
 		expect(livePolls.size).toBe(0);
+	});
+});
+
+function status(overrides: Partial<AccountSyncStatus>): AccountSyncStatus {
+	return {
+		backupEnabled: true,
+		sheetsSyncEnabled: false,
+		providerNeedsAttention: false,
+		syncOnInactivity: false,
+		syncInactivityMinutes: 5,
+		lastSyncDate: null,
+		lastBackupDate: null,
+		lastDataChangeDate: null,
+		syncInProgress: false,
+		...overrides
+	};
+}
+
+function holdNextStatus() {
+	let resolve: (value: AccountSyncStatus) => void = () => {};
+	get.mockImplementationOnce(
+		() =>
+			new Promise<AccountSyncStatus>(done => {
+				resolve = done;
+			})
+	);
+	return (value: AccountSyncStatus) => resolve(value);
+}
+
+async function settle() {
+	for (let i = 0; i < 5; i++) await Promise.resolve();
+}
+
+function indicator() {
+	return screen.getAllByRole('button', { name: /^Sync status:/ })[0];
+}
+
+describe('Navigation foreground sync status refresh', () => {
+	beforeEach(() => {
+		get.mockReset();
+		fetchStatus.mockImplementation(realLoader.fetchLastSyncTime);
+		providerNeedsAttention.current = false;
+		backupEnabled.current = false;
+	});
+
+	afterEach(() => {
+		fetchStatus.mockReset();
+	});
+
+	it('keeps a newer status when the foreground response arrives after it', async () => {
+		render(Navigation);
+		setVisibility('hidden');
+		const resolveForeground = holdNextStatus();
+		setVisibility('visible');
+		expect(get).toHaveBeenCalledTimes(1);
+
+		const resolveAfterBackupOff = holdNextStatus();
+		const backupOffRefresh = realLoader.fetchLastSyncTime();
+		expect(get).toHaveBeenCalledTimes(2);
+
+		resolveAfterBackupOff(status({ backupEnabled: false, providerNeedsAttention: false }));
+		await backupOffRefresh;
+		resolveForeground(status({ backupEnabled: true, providerNeedsAttention: true }));
+		await settle();
+
+		expect(providerNeedsAttention.current).toBe(false);
+		expect(backupEnabled.current).toBe(false);
+		expect(indicator()).toHaveAccessibleName('Sync status: Up to date');
+	});
+
+	it('applies the foreground status when it is the latest response', async () => {
+		render(Navigation);
+		setVisibility('hidden');
+		const resolveForeground = holdNextStatus();
+		setVisibility('visible');
+
+		resolveForeground(status({ providerNeedsAttention: true }));
+		await settle();
+
+		expect(providerNeedsAttention.current).toBe(true);
+		expect(indicator()).toHaveAccessibleName('Sync status: Backup storage needs attention');
+	});
+
+	it('applies a newer status that arrives after an older one', async () => {
+		render(Navigation);
+		setVisibility('hidden');
+		const resolveForeground = holdNextStatus();
+		setVisibility('visible');
+		const resolveLater = holdNextStatus();
+		const laterRefresh = realLoader.fetchLastSyncTime();
+
+		resolveForeground(status({ providerNeedsAttention: true }));
+		await settle();
+		resolveLater(status({ providerNeedsAttention: false }));
+		await laterRefresh;
+
+		expect(providerNeedsAttention.current).toBe(false);
+		expect(indicator()).toHaveAccessibleName('Sync status: Up to date');
 	});
 });
