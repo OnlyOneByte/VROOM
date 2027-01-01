@@ -26,6 +26,8 @@
 		distanceLabel: string;
 		isLoading: boolean;
 		isUpdating?: boolean;
+		totalPending?: boolean;
+		reserveSplit?: boolean;
 		onPeriodChange: (_period: TimePeriod) => void;
 		actions?: Snippet;
 	}
@@ -42,6 +44,8 @@
 		distanceLabel,
 		isLoading,
 		isUpdating = false,
+		totalPending = false,
+		reserveSplit = false,
 		onPeriodChange,
 		actions
 	}: Props = $props();
@@ -53,6 +57,11 @@
 	};
 
 	let phrases = $derived(PERIOD_PHRASES[period]);
+	let figuresPending = $derived(isLoading || totalPending);
+	const WIDEST_RESERVED_AMOUNT = 999_999_999;
+	let amountSlot = $derived(
+		reserveSplit ? `${formatCurrency(WIDEST_RESERVED_AMOUNT, currency, 0).length}ch` : undefined
+	);
 	let change = $derived(percentChange(total, previousTotal));
 	let bucketTotal = $derived(COST_BUCKETS.reduce((sum, bucket) => sum + buckets[bucket], 0));
 	type PeriodSelectComponent = typeof import('./PeriodSelect.svelte').default;
@@ -94,7 +103,7 @@
 	{#if PeriodSelect}
 		<PeriodSelect
 			{period}
-			disabled={isUpdating || isLoading}
+			disabled={isUpdating || figuresPending}
 			initiallyOpen={openOnLoad}
 			focus={focusOnLoad}
 			{onPeriodChange}
@@ -109,7 +118,7 @@
 			aria-label={m.dash_period_label({ period: phrases.chip })}
 			data-slot="select-trigger"
 			data-size="default"
-			disabled={isUpdating || isLoading}
+			disabled={isUpdating || figuresPending}
 			class={cn(SELECT_TRIGGER_CLASS, 'h-10 gap-1.5 rounded-full px-3.5')}
 			onpointerenter={() => void loadPeriodSelect()}
 			onfocus={() => void loadPeriodSelect()}
@@ -134,16 +143,19 @@
 	<div class="space-y-4">
 		<HeroFigure
 			label={phrases.label}
-			value={isLoading ? '\u00a0' : formatCurrency(total, currency)}
+			value={figuresPending ? '\u00a0' : formatCurrency(total, currency)}
 		>
 			{#snippet action()}
 				{@render periodChip()}
 			{/snippet}
 			{#snippet meta()}
 				<div class="flex min-h-9 flex-col gap-y-1 sm:min-h-4 sm:flex-row sm:gap-x-2">
-					{#if isLoading}
+					{#if figuresPending}
 						<Skeleton class="h-4 w-48" />
 						<Skeleton class="h-4 w-32" />
+						{#if !isLoading}
+							<span class="sr-only">{m.dash_spend_loading()}</span>
+						{/if}
 					{:else}
 						{#if change !== null}
 							<span>
@@ -167,7 +179,7 @@
 						{/if}
 					{/if}
 				</div>
-				{#if !isLoading && keptApart.length > 0}
+				{#if !figuresPending && keptApart.length > 0}
 					<ul class="w-full space-y-1" role="list" data-testid="dashboard-kept-apart">
 						{#each keptApart as row (row.currency)}
 							<li>
@@ -183,46 +195,53 @@
 		</HeroFigure>
 	</div>
 
-	{#if isLoading || bucketTotal > 0}
-		<div>
-			{#if isLoading}
-				<div class="space-y-2" data-testid="dashboard-hero-skeleton">
-					<Skeleton class="h-2.5 w-full rounded-full" />
-					<div class="grid grid-cols-1 gap-y-1 sm:flex sm:gap-x-4">
-						<Skeleton class="h-4 w-36" />
-						<Skeleton class="h-4 w-36" />
-						<Skeleton class="h-4 w-28" />
-					</div>
-				</div>
-			{:else if bucketTotal > 0}
-				<div class="space-y-3">
-					<ul class="flex flex-wrap justify-between gap-x-6 gap-y-3" role="list">
-						{#each COST_BUCKETS as bucket (bucket)}
-							<li class="flex flex-col gap-1">
-								<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-									<span
-										class="size-2 shrink-0 rounded-full forced-colors:bg-[CanvasText]! forced-colors:forced-color-adjust-none"
-										style:background-color={costBucketColor(bucket)}
-										aria-hidden="true"
-									></span>
-									{BUCKET_LABELS[bucket]}
-								</span>
-								<span class="text-xl font-semibold text-foreground tabular-nums">
-									{formatCurrency(buckets[bucket], currency, 0)}
-								</span>
-							</li>
-						{/each}
-					</ul>
-					<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
-						{#each segments as segment (segment.bucket)}
+	{#if figuresPending || reserveSplit || bucketTotal > 0}
+		<div
+			class="space-y-3"
+			data-testid={figuresPending ? 'dashboard-hero-skeleton' : undefined}
+			aria-hidden={figuresPending ? 'true' : undefined}
+		>
+			<ul class="flex flex-wrap justify-between gap-x-6 gap-y-3" role="list">
+				{#each COST_BUCKETS as bucket (bucket)}
+					<li class="flex flex-col gap-1">
+						<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 							<span
-								data-slot="bar-segment"
-								class="h-full rounded-full"
-								style:width="{segment.share}%"
-								style:background-color={costBucketColor(segment.bucket)}
+								class="size-2 shrink-0 rounded-full forced-colors:bg-[CanvasText]! forced-colors:forced-color-adjust-none"
+								style:background-color={costBucketColor(bucket)}
+								aria-hidden="true"
 							></span>
-						{/each}
-					</div>
+							{BUCKET_LABELS[bucket]}
+						</span>
+						{#if figuresPending}
+							<span
+								class="flex h-7 items-center text-xl font-semibold tabular-nums"
+								style:min-width={amountSlot}
+							>
+								<Skeleton class={cn('h-5', amountSlot ? 'w-full' : 'w-16')} />
+							</span>
+						{:else}
+							<span
+								class="text-xl font-semibold text-foreground tabular-nums"
+								style:min-width={amountSlot}
+							>
+								{formatCurrency(buckets[bucket], currency, 0)}
+							</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if figuresPending}
+				<Skeleton class="h-2 w-full rounded-full" />
+			{:else}
+				<div class="flex h-2 w-full gap-1" aria-hidden="true" data-testid="dashboard-split-bar">
+					{#each segments as segment (segment.bucket)}
+						<span
+							data-slot="bar-segment"
+							class="h-full rounded-full"
+							style:width="{segment.share}%"
+							style:background-color={costBucketColor(segment.bucket)}
+						></span>
+					{/each}
 				</div>
 			{/if}
 		</div>

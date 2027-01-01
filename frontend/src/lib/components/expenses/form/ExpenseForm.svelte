@@ -385,7 +385,7 @@
 			<ExpenseFormHeader title={plainTitle} onBack={handleBack} />
 			<LoadErrorCard
 				data-testid="settings-load-error"
-				title={m.layout_page_failed()}
+				title={m.expf_settings_failed()}
 				message={settingsError ?? ''}
 				onRetry={() => retry(reloadSettings)}
 			/>

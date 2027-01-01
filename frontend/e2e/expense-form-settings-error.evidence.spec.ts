@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { addSessionCookie, mockApi } from './support/mock-api';
 
 const EDIT_URL = '/expenses/expense-maint/edit?returnTo=/expenses';
-const PAGE_FAILED = "Couldn't load this page";
+const SETTINGS_FAILED = "Couldn't load your settings";
 const SERVER_FAILED = 'Something went wrong on our side. Try again in a moment.';
 
 const WIDTHS = [375, 1280] as const;
@@ -60,7 +60,7 @@ test.describe('The expense form when the settings read fails', () => {
 
 				const card = page.getByTestId('settings-load-error');
 				await expect(card).toBeVisible();
-				await expect(card).toContainText(PAGE_FAILED);
+				await expect(card).toContainText(SETTINGS_FAILED);
 				await expect(card).toContainText(SERVER_FAILED);
 				await expect(page.getByLabel('Amount *')).toHaveCount(0);
 				await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);

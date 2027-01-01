@@ -1542,3 +1542,55 @@ function setupBunSteps(
       .map((step) => ({ where: `${workflow} ${job}`, inputs: step.with }))
   );
 }
+
+describe('the CI jobs that boot the real backend cache their installs like their sibling jobs', () => {
+  const CACHED_JOBS = ['web-vitals', 'accessibility'];
+  const jobSteps = (job: string) => serviceWorkflow().jobs[job]?.steps ?? [];
+  const stepUsing = (steps: ServiceStep[], action: string) =>
+    steps.find((step) => step.uses?.startsWith(action));
+  const cacheOf = (steps: ServiceStep[], path: string) =>
+    steps.findIndex((step) => step.uses?.startsWith('actions/cache@') && step.with?.path === path);
+  const runIndex = (steps: ServiceStep[], command: RegExp) =>
+    steps.findIndex((step) => command.test(step.run ?? ''));
+  const PLAYWRIGHT_INSTALL = /npx playwright install/;
+
+  test.each(CACHED_JOBS)('%s restores npm from the setup-node cache', (job) => {
+    const reference = stepUsing(jobSteps('frontend-checks'), 'actions/setup-node@');
+    expect(reference?.with?.cache).toBe('npm');
+    const setup = stepUsing(jobSteps(job), 'actions/setup-node@');
+    expect(setup?.uses).toBe(reference?.uses);
+    expect(setup?.with).toEqual(reference?.with);
+  });
+
+  test.each(CACHED_JOBS)('%s restores the Bun install cache before bun install', (job) => {
+    const referenceSteps = jobSteps('backend-test');
+    const reference = referenceSteps[cacheOf(referenceSteps, '~/.bun/install/cache')];
+    expect(reference).toBeDefined();
+    const steps = jobSteps(job);
+    const cache = cacheOf(steps, '~/.bun/install/cache');
+    expect(cache, `${job} has no ~/.bun/install/cache step`).toBeGreaterThanOrEqual(0);
+    expect(steps[cache]?.uses).toBe(reference?.uses);
+    expect(steps[cache]?.with).toEqual(reference?.with);
+    expect(cache).toBeLessThan(runIndex(steps, /bun install/));
+  });
+
+  test.each(CACHED_JOBS)(
+    '%s restores Playwright browsers and installs only the system libraries on a hit',
+    (job) => {
+      const referenceSteps = jobSteps('frontend-e2e');
+      const reference = referenceSteps[cacheOf(referenceSteps, '~/.cache/ms-playwright')];
+      const referenceInstall = referenceSteps[runIndex(referenceSteps, PLAYWRIGHT_INSTALL)];
+      expect(reference?.id).toBe('playwright-cache');
+      const steps = jobSteps(job);
+      const cache = cacheOf(steps, '~/.cache/ms-playwright');
+      expect(cache, `${job} has no ~/.cache/ms-playwright step`).toBeGreaterThanOrEqual(0);
+      expect(steps[cache]?.id).toBe(reference?.id);
+      expect(steps[cache]?.uses).toBe(reference?.uses);
+      expect(steps[cache]?.with).toEqual(reference?.with);
+      const install = runIndex(steps, PLAYWRIGHT_INSTALL);
+      expect(cache).toBeLessThan(install);
+      expect(steps[install]?.env).toEqual(referenceInstall?.env);
+      expect(steps[install]?.run).toBe(referenceInstall?.run);
+    }
+  );
+});

@@ -13,14 +13,33 @@ import { dateOnlyToISO } from '#lib/utils/formatters.ts';
 
 type Snapshot = { id: string; capture: () => string | null; restore: (key: string | null) => void };
 
-const { nav, getSettings, getVehicles, getVehicle, getExpense, updateExpense } = vi.hoisted(() => ({
-	nav: { snapshots: [] as Snapshot[] },
-	getSettings: vi.fn<(typeof settingsApi)['getSettings']>(),
-	getVehicles: vi.fn<(typeof vehicleApi)['getVehicles']>(),
-	getVehicle: vi.fn<(typeof vehicleApi)['getVehicle']>(),
-	getExpense: vi.fn<(typeof expenseApi)['getExpense']>(),
-	updateExpense: vi.fn<(typeof expenseApi)['updateExpense']>()
-}));
+const {
+	nav,
+	getSettings,
+	getVehicles,
+	getVehicle,
+	getExpense,
+	updateExpense,
+	getExpensesByVehicle,
+	getPhotos
+} = vi.hoisted(() => {
+	const emptyPage = () => ({
+		data: [],
+		pagination: { totalCount: 0, limit: 20, offset: 0, hasMore: false }
+	});
+	return {
+		nav: { snapshots: [] as Snapshot[] },
+		getSettings: vi.fn<(typeof settingsApi)['getSettings']>(),
+		getVehicles: vi.fn<(typeof vehicleApi)['getVehicles']>(),
+		getVehicle: vi.fn<(typeof vehicleApi)['getVehicle']>(),
+		getExpense: vi.fn<(typeof expenseApi)['getExpense']>(),
+		updateExpense: vi.fn<(typeof expenseApi)['updateExpense']>(),
+		getExpensesByVehicle: vi.fn<(typeof expenseApi)['getExpensesByVehicle']>(() =>
+			Promise.resolve(emptyPage())
+		),
+		getPhotos: vi.fn<(typeof expenseApi)['getPhotos']>(() => Promise.resolve(emptyPage()))
+	};
+});
 
 vi.mock('$app/navigation', () => ({
 	snapshot: (options: Snapshot) => nav.snapshots.push(options),
@@ -43,8 +62,8 @@ vi.mock('#lib/services/expense-api.ts', () => ({
 		deleteExpense: vi.fn(),
 		getSplitExpense: vi.fn(),
 		updateSplitExpense: vi.fn(),
-		getExpensesByVehicle: vi.fn(() => Promise.resolve({ data: [] })),
-		getPhotos: vi.fn(() => Promise.resolve({ data: [] })),
+		getExpensesByVehicle,
+		getPhotos,
 		getPhotoThumbnailUrl: vi.fn(() => ''),
 		uploadPhoto: vi.fn(),
 		deletePhoto: vi.fn()
@@ -285,7 +304,7 @@ describe('the expense form opening reads', () => {
 		render(ExpenseForm, { props: { expenseId: 'e1' } });
 
 		const card = await screen.findByTestId('settings-load-error');
-		expect(within(card).getByText("Couldn't load this page")).toBeTruthy();
+		expect(within(card).getByText("Couldn't load your settings")).toBeTruthy();
 		saveUnavailable();
 		expect(updateExpense).not.toHaveBeenCalled();
 
