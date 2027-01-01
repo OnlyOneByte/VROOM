@@ -69,10 +69,23 @@ function useVehicles(state: ExpenseFormState, all: Vehicle[]): void {
 	}
 }
 
-export async function loadVehicles(state: ExpenseFormState): Promise<void> {
+export type VehiclesRead = Promise<{ vehicles: Vehicle[] } | { error: unknown }>;
+
+export function readVehicles(): VehiclesRead {
+	return vehicleApi.getVehicles({ includeShared: true }).then(
+		vehicles => ({ vehicles }),
+		(error: unknown) => ({ error })
+	);
+}
+
+export async function loadVehicles(
+	state: ExpenseFormState,
+	read: VehiclesRead = readVehicles()
+): Promise<void> {
 	try {
-		const vehicles = await vehicleApi.getVehicles({ includeShared: true });
-		useVehicles(state, vehicles);
+		const result = await read;
+		if ('error' in result) throw result.error;
+		useVehicles(state, result.vehicles);
 	} catch (error) {
 		const cached = loadCachedVehicles();
 		if (!onlineStatus.current && cached.some(logsExpensesOn)) {
@@ -171,11 +184,15 @@ export function readExpense(state: ExpenseFormState): ExpenseRead {
 			rememberSeenExpenses([fetched], requestedFor);
 			return { expense: fetched };
 		},
-		(error: unknown) => {
-			const seen = onlineStatus.current ? undefined : seenExpense(expenseId!);
-			return seen ? { expense: seen } : { error };
-		}
+		(error: unknown) => ({ error })
 	);
+}
+
+function expenseFrom(state: ExpenseFormState, result: Awaited<ExpenseRead>): Expense {
+	if ('expense' in result) return result.expense;
+	const seen = onlineStatus.current ? undefined : seenExpense(state.ctx.expenseId!);
+	if (!seen) throw result.error;
+	return seen;
 }
 
 export async function loadExpense(
@@ -185,9 +202,7 @@ export async function loadExpense(
 	state.isLoading = true;
 	state.expenseError = null;
 	try {
-		const result = await read;
-		if ('error' in result) throw result.error;
-		const loaded = result.expense;
+		const loaded = expenseFrom(state, await read);
 		const expense = loaded && !isQueuedForDelete(loaded) && withQueuedEdit(shownExpense(loaded));
 		if (!expense) {
 			leaveGoneRecord(state, 'expense');

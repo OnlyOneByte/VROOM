@@ -30,7 +30,8 @@
 		loadQueuedExpense,
 		loadVehicleContext,
 		loadVehicles,
-		readExpense
+		readExpense,
+		readVehicles
 	} from './expense-form/expense-form-loaders';
 	import { deleteExpense } from './expense-form/expense-form-actions';
 	import { keepExpenseDrafts } from './expense-form/expense-form-drafts.svelte';
@@ -139,9 +140,10 @@
 
 	onMount(async () => {
 		const settingsReady = settingsStore.settings ? null : settingsStore.load();
-		const vehiclesReady = loadVehicles(form);
+		const vehiclesRead = readVehicles();
 		const expenseRead = form.isEditMode && expenseId ? readExpense(form) : null;
-		await Promise.all([settingsReady, vehiclesReady]);
+		await settingsReady;
+		await loadVehicles(form, vehiclesRead);
 		vehiclesLoaded = true;
 
 		if (expenseRead) {
